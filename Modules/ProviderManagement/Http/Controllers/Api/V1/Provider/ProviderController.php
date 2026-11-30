@@ -157,8 +157,8 @@ class ProviderController extends Controller
 
             $recentBookings = $this->booking->with(['detail.service' => function ($query) {
                 $query->select('id', 'name', 'thumbnail');
-
-            }])->where('booking_status', 'pending')
+            }, 'detail.variation', 'repeat.detail.variation'])
+                ->where('booking_status', 'pending')
                 ->whereIn('sub_category_id', $subscribedSubCategories)
                 ->when($maxBookingAmount > 0, function ($query) use ($maxBookingAmount) {
                     $query->where(function ($query) use ($maxBookingAmount) {

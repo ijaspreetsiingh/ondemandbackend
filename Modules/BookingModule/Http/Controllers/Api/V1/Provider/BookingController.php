@@ -144,7 +144,7 @@ class BookingController extends Controller
 
         //bookings list
         $bookings = $this->booking
-            ->with(['customer', 'subCategory:id,name', 'serviceman.user', 'repeat.serviceman.user', 'booking_offline_payments' => function ($query) {
+            ->with(['customer', 'subCategory:id,name', 'detail.variation', 'serviceman.user', 'repeat.serviceman.user', 'repeat.detail.variation', 'booking_offline_payments' => function ($query) {
                     $query->first() ?? [];
             }])
             ->when(!in_array($request['booking_status'], ['pending', 'all']), function ($query) use ($providerId, $request, $maxBookingAmount) {
@@ -687,7 +687,7 @@ class BookingController extends Controller
             'detail.service', 'schedule_histories.user', 'status_histories.user', 'customer',
             'provider', 'zone', 'serviceman.user', 'booking_partial_payments', 'booking_offline_payments',
             'servicemenAssignments.serviceman.user',
-            'repeat.detail.service', 'repeat.statusHistories.user', 'repeat.repeatHistories', 'extraServices'
+            'detail.variation', 'repeat.detail.service', 'repeat.detail.variation', 'repeat.statusHistories.user', 'repeat.repeatHistories', 'extraServices'
         ])->where(function ($query) use ($provider_id, $provider, $maxBookingAmount) {
             return $query->where(function ($query) use ($provider_id) {
                 $query->where('provider_id', $provider_id)

@@ -845,7 +845,7 @@ class BookingController extends Controller
         $ignoreCategoryFilter = (int)(provider_config('provider_serviceman_category_filter', 'serviceman_config', $serviceman->provider_id)?->live_values ?? 0) === 1;
 
         $bookings = $this->booking
-            ->with(['subCategory:id,name', 'detail.service'])
+            ->with(['subCategory:id,name', 'detail.service', 'detail.variation'])
             ->where('provider_id', $serviceman->provider_id)
             ->where('booking_status', 'pending')
             ->when(!$ignoreCategoryFilter, function ($query) use ($assignedSubCategoryIds) {
@@ -1255,7 +1255,7 @@ class BookingController extends Controller
     public function bookingDetails(Request $request, string $id): JsonResponse
     {
         $booking = $this->booking->with([
-            'detail.service', 'schedule_histories.user', 'status_histories.user', 'customer', 'provider', 'zone', 'serviceman.user', 'booking_partial_payments',
+            'detail.service', 'detail.variation', 'schedule_histories.user', 'status_histories.user', 'customer', 'provider', 'zone', 'serviceman.user', 'booking_partial_payments',
             'servicemenAssignments.serviceman.user', 'extraServices'
         ])->where(function ($query) use ($request) {
             return $query->where('serviceman_id', $request->user()->serviceman->id)
@@ -1393,7 +1393,7 @@ class BookingController extends Controller
     public function singleBookingDetails(Request $request, string $id): JsonResponse
     {
         $booking = $this->bookingRepeat->with([
-            'detail.service', 'scheduleHistories.user', 'statusHistories.user', 'booking.service_address', 'booking.customer', 'booking.provider', 'serviceman.user'
+            'detail.service', 'detail.variation', 'scheduleHistories.user', 'statusHistories.user', 'booking.service_address', 'booking.customer', 'booking.provider', 'serviceman.user'
         ])->where(function ($query) use ($request) {
             return $query->where('serviceman_id', $request->user()->serviceman->id);
         })->where(['id' => $id])->first();
@@ -1438,7 +1438,7 @@ class BookingController extends Controller
             ->filter()
             ->toArray();
 
-        $bookings = $this->booking->with(['subCategory:id,name', 'repeat', 'servicemenAssignments'])
+        $bookings = $this->booking->with(['subCategory:id,name', 'detail.variation', 'repeat.detail.service', 'repeat.detail.variation', 'repeat', 'servicemenAssignments'])
             ->where(function ($query) use ($servicemanId) {
                 // Pending rotation request sirf current serviceman ko dikhni
                 // chahiye; purane tried slots ko list se filter karo.

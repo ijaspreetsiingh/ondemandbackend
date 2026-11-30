@@ -153,7 +153,8 @@ class ServicemanController extends Controller
         if (in_array('recent_bookings', $request['sections'])) {
             $bookings = $this->booking->with(['detail.service' => function ($query) {
                 $query->select('id', 'name', 'thumbnail');
-            },'repeat'])->where(function ($query) use ($servicemanId) {
+            }, 'detail.variation', 'repeat.detail.service', 'repeat.detail.variation', 'repeat'])
+                ->where(function ($query) use ($servicemanId) {
                 $query->where('serviceman_id', $servicemanId)
                     ->orWhereHas('repeat', function ($subQuery) use ($servicemanId) {
                         $subQuery->where('serviceman_id', $servicemanId);
@@ -178,7 +179,7 @@ class ServicemanController extends Controller
         $servicemanId = $request->user()->serviceman->id;
         $now = Carbon::now();
 
-        // Week starts on Sunday, ends on Saturday
+        // Week starts on Monday, ends on Sunday
         $startOfWeek = $now->copy()->startOfWeek(Carbon::MONDAY);
         $endOfWeek   = $now->copy()->endOfWeek(Carbon::SUNDAY);
 
@@ -187,6 +188,10 @@ class ServicemanController extends Controller
 
         $startOfYear = $now->copy()->startOfYear();
         $endOfYear   = $now->copy()->endOfYear();
+        $startOfToday = $now->copy()->startOfDay();
+        $endOfToday = $now->copy()->endOfDay();
+        $yesterdayStart = $now->copy()->subDay()->startOfDay();
+        $yesterdayEnd = $now->copy()->subDay()->endOfDay();
 
         // Previous periods
         $lastWeekStart = $startOfWeek->copy()->subWeek();
@@ -226,6 +231,21 @@ class ServicemanController extends Controller
             return (float) $bookingEarnings + (float) $repeatEarnings + $cashAdjustment;
         };
 
+        $countCompletedBookings = function ($start, $end) use ($servicemanId) {
+            $regularCount = DB::table('bookings')
+                ->where('serviceman_id', $servicemanId)
+                ->where('booking_status', 'completed')
+                ->whereBetween('created_at', [$start, $end])
+                ->count();
+            $repeatCount = DB::table('booking_repeats')
+                ->where('serviceman_id', $servicemanId)
+                ->where('booking_status', 'completed')
+                ->whereBetween('created_at', [$start, $end])
+                ->count();
+
+            return $regularCount + $repeatCount;
+        };
+
         $allTimeEarning = $sumEarnings(Carbon::create(2000, 1, 1), $now->copy()->endOfDay());
 
         $paidCompletedBookings = DB::table('bookings')->where('serviceman_id', $servicemanId)
@@ -237,33 +257,48 @@ class ServicemanController extends Controller
         $unpaidCompletedRepeats = DB::table('booking_repeats')->where('serviceman_id', $servicemanId)
             ->where('booking_status', 'completed')->where('is_paid', 0)->count();
 
-        // Current periods
+        // Current periods, based on the same completed-booking earning logic.
+        $today = $sumEarnings($startOfToday, $endOfToday);
         $thisWeek  = $sumEarnings($startOfWeek, $endOfWeek);
         $thisMonth = $sumEarnings($startOfMonth, $endOfMonth);
         $thisYear  = $sumEarnings($startOfYear, $endOfYear);
+        $todayBookings = $countCompletedBookings($startOfToday, $endOfToday);
+        $weekBookings = $countCompletedBookings($startOfWeek, $endOfWeek);
+        $monthBookings = $countCompletedBookings($startOfMonth, $endOfMonth);
+        $yearBookings = $countCompletedBookings($startOfYear, $endOfYear);
 
         // Previous periods
+        $yesterday = $sumEarnings($yesterdayStart, $yesterdayEnd);
         $lastWeek  = $sumEarnings($lastWeekStart, $lastWeekEnd);
         $lastMonth = $sumEarnings($lastMonthStart, $lastMonthEnd);
         $lastYear  = $sumEarnings($lastYearStart, $lastYearEnd);
 
         // Calculate percentage change
+        $todayChange = $yesterday > 0 ? (($today - $yesterday) / $yesterday) * 100 : 0;
         $weekChange  = $lastWeek  > 0 ? (($thisWeek  - $lastWeek)  / $lastWeek)  * 100 : 0;
         $monthChange = $lastMonth > 0 ? (($thisMonth - $lastMonth) / $lastMonth) * 100 : 0;
         $yearChange  = $lastYear  > 0 ? (($thisYear  - $lastYear)  / $lastYear)  * 100 : 0;
 
         // Response data
         $data = [
+            'today' => [
+                'total_earning' => round($today, 2),
+                'total_bookings' => $todayBookings,
+                'change' => round($todayChange, 2),
+            ],
             'this_week' => [
                 'total_earning' => round($thisWeek, 2),
+                'total_bookings' => $weekBookings,
                 'change' => round($weekChange, 2),
             ],
             'this_month' => [
                 'total_earning' => round($thisMonth, 2),
+                'total_bookings' => $monthBookings,
                 'change' => round($monthChange, 2),
             ],
             'this_year' => [
                 'total_earning' => round($thisYear, 2),
+                'total_bookings' => $yearBookings,
                 'change' => round($yearChange, 2),
             ],
             'payment_summary' => [

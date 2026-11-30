@@ -6,6 +6,7 @@ use App\Traits\HasUuid;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Modules\ServiceManagement\Entities\Variation;
 use Modules\ServiceManagement\Entities\Service;
 
 class BookingRepeatDetails extends Model
@@ -28,5 +29,10 @@ class BookingRepeatDetails extends Model
     public function repeat(): BelongsTo
     {
         return $this->belongsTo(BookingRepeat::class, 'booking_repeat_id');
+    }
+
+    public function variation(): BelongsTo
+    {
+        return $this->belongsTo(Variation::class, 'variant_key', 'variant_key');
     }
 }
