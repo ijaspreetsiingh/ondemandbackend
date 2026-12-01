@@ -103,6 +103,94 @@
                             <span class="title-color">{{ $bookings->total() }}</span>
                         </div>
                     </div>
+                    <!-- Provider selector (admin: by provider) + zone-wise provider list -->
+                    <div class="card mt-30">
+                        <div class="card-body">
+                            <form action="{{ route('admin.booking.list') }}" method="GET" id="provider-filter-form">
+                                <input type="hidden" name="booking_status" value="{{ $queryParams['booking_status'] }}">
+                                <input type="hidden" name="service_type" value="{{ $queryParams['service_type'] }}">
+                                <div class="row g-3 align-items-end">
+                                    <div class="col-lg-4 col-md-5">
+                                        <label class="mb-2 fw-medium">{{ translate('Select_Zone') }}</label>
+                                        <select class="form-select" name="provider_zone_id" id="providerZoneSelect">
+                                            <option value="">{{ translate('All_Zones') }}</option>
+                                            @foreach ($zones as $zone)
+                                                <option value="{{ $zone->id }}" {{ ($providerZoneId ?? '') == $zone->id ? 'selected' : '' }}>
+                                                    {{ $zone->name }}
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    <div class="col-lg-6 col-md-5">
+                                        <label class="mb-2 fw-medium">{{ translate('Select_Provider') }}</label>
+                                        <select class="form-select" name="provider_id" id="providerSelect">
+                                            <option value="">{{ translate('All_Providers') }}</option>
+                                            @foreach ($providerOptions as $option)
+                                                @php
+                                                    $ownerName = trim(($option->owner_first_name ?? '') . ' ' . ($option->owner_last_name ?? ''));
+                                                    $meta = array_filter([
+                                                        $option->zone_name ? ($option->zone_name) : null,
+                                                        $option->category_name,
+                                                        $option->company_phone,
+                                                    ]);
+                                                @endphp
+                                                <option value="{{ $option->id }}" {{ ($selectedProviderId ?? '') == $option->id ? 'selected' : '' }}>
+                                                    {{ $option->company_name }}{{ $ownerName ? ' (' . $ownerName . ')' : '' }}{{ $meta ? ' | ' . implode(' - ', $meta) : '' }}
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    <div class="col-lg-2 col-md-2">
+                                        <button type="submit" class="btn btn--primary w-100">{{ translate('Filter') }}</button>
+                                    </div>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    @if (!empty($selectedProvider))
+                        <div class="card mt-3">
+                            <div class="card-body d-flex flex-wrap align-items-center gap-3">
+                                <img src="{{ $selectedProvider->logo_full_path }}" alt="{{ $selectedProvider->company_name }}"
+                                     class="rounded-circle border" width="72" height="72" style="object-fit: cover">
+                                <div class="flex-grow-1">
+                                    <h4 class="mb-1">{{ $selectedProvider->company_name }}</h4>
+                                    <div class="text-muted">
+                                        {{ trim(($selectedProvider->owner?->first_name ?? '') . ' ' . ($selectedProvider->owner?->last_name ?? '')) ?: translate('N/A') }}
+                                        @if ($selectedProvider->company_phone)
+                                            &bull; {{ $selectedProvider->company_phone }}
+                                        @endif
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-2 mt-2">
+                                        <span class="badge badge-info radius-50">{{ translate('Zone') }}: {{ $selectedProvider->zone?->name ?? translate('N/A') }}</span>
+                                        <span class="badge badge-primary radius-50">{{ translate('Category') }}: {{ $selectedProvider->assignedMainCategory?->name ?? translate('N/A') }}</span>
+                                        <span class="badge badge-secondary radius-50">{{ translate('Servicemen') }}: {{ $selectedProvider->servicemen->count() }}</span>
+                                    </div>
+                                </div>
+                                <a href="{{ route('admin.booking.list') }}?booking_status={{ $queryParams['booking_status'] }}&service_type={{ $queryParams['service_type'] }}"
+                                   class="btn btn--secondary">{{ translate('Clear') }}</a>
+                            </div>
+                        </div>
+                    @endif
+
+                    @if (isset($zoneProviders) && $zoneProviders->isNotEmpty())
+                        <div class="card mt-3">
+                            <div class="card-body">
+                                <h5 class="mb-3">{{ translate('Providers_in_this_zone') }} ({{ $zoneProviders->count() }})</h5>
+                                <div class="d-flex flex-wrap gap-2">
+                                    @foreach ($zoneProviders as $zp)
+                                        <a href="{{ route('admin.booking.list') }}?booking_status={{ $queryParams['booking_status'] }}&service_type={{ $queryParams['service_type'] }}&provider_zone_id={{ $providerZoneId }}&provider_id={{ $zp->id }}"
+                                           class="btn {{ ($selectedProviderId ?? '') == $zp->id ? 'btn--primary' : 'btn--secondary' }} text-start">
+                                            {{ $zp->company_name }}
+                                            <span class="badge badge-light ms-1">{{ $zp->category_name ?? translate('N/A') }}</span>
+                                            <span class="badge badge-light ms-1">{{ $zp->completed_count }}/{{ $zp->bookings_count }}</span>
+                                        </a>
+                                    @endforeach
+                                </div>
+                            </div>
+                        </div>
+                    @endif
+
                     <div class="mt-30 mb-30">
                         <ul class="nav nav--tabs nav--tabs__style2">
                             <li class="nav-item">
@@ -189,6 +277,8 @@
                                             <th>{{ translate('Customer_Info') }}</th>
                                             <th>{{ translate('Provider_Info') }}</th>
                                             <th>{{ translate('Total_Amount') }}</th>
+                                            <th>{{ translate('Provider_Earning') }}</th>
+                                            <th>{{ translate('Serviceman_Earning') }}</th>
                                             <th>{{ translate('Payment_Status') }}</th>
                                             <th>{{ translate('Action') }}</th>
                                         </tr>
@@ -329,6 +419,20 @@
                                                         data-bs-title="{{ translate('This is a repeat booking.') }} <br> {{ translate('Customer has requested total ')}} {{count($booking->repeat)}}<br> {{ translate('bookings under this Bookings.') }} <br> {{ translate('Check the details') }}"
                                                     @endif
                                                 >{{ with_currency_symbol($booking->total_booking_amount) }}</td>
+                                                <td>
+                                                    @if (!is_null($booking->provider_earning))
+                                                        {{ with_currency_symbol($booking->provider_earning) }}
+                                                    @else
+                                                        <span class="text-muted">-</span>
+                                                    @endif
+                                                </td>
+                                                <td>
+                                                    @if (!is_null($booking->serviceman_earning))
+                                                        {{ with_currency_symbol($booking->serviceman_earning) }}
+                                                    @else
+                                                        <span class="text-muted">-</span>
+                                                    @endif
+                                                </td>
                                                 <td
                                                     @if($booking->is_repeated)
                                                         data-bs-custom-class="review-tooltip"
@@ -425,7 +529,7 @@
                                             </tr>
                                         @empty
                                             <tr class="text-center">
-                                                <td colspan="8">{{translate('no data available')}}</td>
+                                                <td colspan="12">{{translate('no data available')}}</td>
                                             </tr>
                                         @endforelse
                                     </tbody>
@@ -481,6 +585,19 @@
             $('.zone-select').select2({
                 placeholder: "{{ translate('Select Zone') }}"
             })
+
+            // Provider selector (by provider) + zone wise provider filter
+            $('#providerSelect').select2({
+                placeholder: "{{ translate('Select_Provider') }}",
+                width: '100%'
+            });
+            $('#providerZoneSelect').select2({
+                placeholder: "{{ translate('Select_Zone') }}",
+                width: '100%'
+            });
+            $('#providerZoneSelect').on('change', function() {
+                $('#provider-filter-form').submit();
+            });
 
             $('#providerAssigned').change(function() {
                 var bookingStatus = '{{$queryParams['booking_status']}}';

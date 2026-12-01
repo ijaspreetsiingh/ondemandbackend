@@ -107,6 +107,8 @@ class BookingController extends Controller
         $queryParams['booking_type'] = $request->input('booking_type', '');
         $queryParams['service_type'] = $request->input('service_type', '');
         $queryParams['provider_assigned'] = $request->input('provider_assigned', '');
+        $queryParams['provider_id'] = $request->input('provider_id', '');
+        $queryParams['provider_zone_id'] = $request->input('provider_zone_id', '');
 
         if (empty($queryParams['start_date'])) {
             $queryParams['start_date'] = null;
@@ -159,6 +161,9 @@ class BookingController extends Controller
                 ->filterBySubcategoryIds($request['sub_category_ids'])
                 ->filterByCategoryIds($request['category_ids'])
                 ->filterByDateRange($request['start_date'], $request['end_date'])
+                ->when(!empty($request['provider_id']), function ($query) use ($request) {
+                    $query->where('provider_id', $request['provider_id']);
+                })
                 ->latest()
                 ->paginate(pagination_limit())
                 ->appends($queryParams);
@@ -190,7 +195,82 @@ class BookingController extends Controller
         $categories = $this->category->select('id', 'parent_id', 'name')->where('position', 1)->get();
         $subCategories = $this->category->select('id', 'parent_id', 'name')->where('position', 2)->get();
 
-        return view('bookingmodule::admin.booking.list', compact('bookings', 'zones', 'categories', 'subCategories', 'queryParams', 'filterCounter'));
+        // ---- Provider selector + zone-wise provider list (admin "by provider") ----
+        $providerZoneId = $request->input('provider_zone_id');
+        $selectedProviderId = $request->input('provider_id');
+
+        // Dropdown: provider name + assigned zone + assigned category + company.
+        $providerOptions = DB::table('providers as p')
+            ->leftJoin('zones as z', 'z.id', '=', 'p.zone_id')
+            ->leftJoin('categories as c', 'c.id', '=', 'p.assigned_main_category_id')
+            ->leftJoin('users as u', 'u.id', '=', 'p.user_id')
+            ->whereNull('p.deleted_at')
+            ->when(!empty($providerZoneId), fn($q) => $q->where('p.zone_id', $providerZoneId))
+            ->orderBy('p.company_name')
+            ->select(
+                'p.id',
+                'p.company_name',
+                'p.company_phone',
+                'z.name as zone_name',
+                'c.name as category_name',
+                'u.first_name as owner_first_name',
+                'u.last_name as owner_last_name'
+            )
+            ->get();
+
+        // Selected provider -> top card (profile + phone + zone + category).
+        $selectedProvider = null;
+        if (!empty($selectedProviderId)) {
+            $selectedProvider = $this->provider
+                ->with(['owner', 'zone', 'assignedMainCategory', 'servicemen'])
+                ->find($selectedProviderId);
+        }
+
+        // Selected zone ke saare provider + unki category + booking counts (tabs).
+        $zoneProviders = collect();
+        if (!empty($providerZoneId)) {
+            $zoneProviders = DB::table('providers as p')
+                ->leftJoin('categories as c', 'c.id', '=', 'p.assigned_main_category_id')
+                ->leftJoin('bookings as b', 'b.provider_id', '=', 'p.id')
+                ->where('p.zone_id', $providerZoneId)
+                ->whereNull('p.deleted_at')
+                ->groupBy('p.id', 'p.company_name', 'c.name')
+                ->orderBy('p.company_name')
+                ->select(
+                    'p.id',
+                    'p.company_name',
+                    'c.name as category_name',
+                    DB::raw('COUNT(b.id) as bookings_count'),
+                    DB::raw("SUM(CASE WHEN b.booking_status = 'completed' THEN 1 ELSE 0 END) as completed_count")
+                )
+                ->get();
+        }
+
+        // Per-booking earning snapshot (provider + serviceman + admin) — completed bookings.
+        $bookingIds = $bookings->pluck('id')->all();
+        $bookingAmounts = empty($bookingIds) ? collect() : DB::table('booking_details_amounts')
+            ->whereIn('booking_id', $bookingIds)
+            ->whereNull('booking_repeat_id')
+            ->get()
+            ->keyBy('booking_id');
+        foreach ($bookings as $booking) {
+            $amounts = $bookingAmounts[$booking->id] ?? null;
+            if ($amounts) {
+                $earningBreakdown = providerBookingEarningBreakdown($booking, $amounts);
+                $booking->provider_earning = $earningBreakdown['provider_earning'];
+                $booking->serviceman_earning = $earningBreakdown['serviceman_earning'];
+                $booking->admin_commission = $earningBreakdown['admin_commission'];
+            } else {
+                $booking->provider_earning = null;
+                $booking->serviceman_earning = null;
+                $booking->admin_commission = null;
+            }
+        }
+
+        return view('bookingmodule::admin.booking.list', compact(
+            'bookings', 'zones', 'categories', 'subCategories', 'queryParams', 'filterCounter',
+            'providerOptions', 'selectedProvider', 'zoneProviders', 'providerZoneId', 'selectedProviderId'
+        ));
     }
 
     /**
