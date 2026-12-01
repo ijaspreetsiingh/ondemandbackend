@@ -1453,7 +1453,7 @@ class BookingController extends Controller
             ->filter()
             ->toArray();
 
-        $bookings = $this->booking->with(['subCategory:id,name', 'detail.variation', 'repeat.detail.service', 'repeat.detail.variation', 'repeat', 'servicemenAssignments'])
+        $bookings = $this->booking->with(['subCategory:id,name', 'detail.variation', 'repeat.detail.service', 'repeat.detail.variation', 'repeat', 'repeat.statusHistories', 'status_histories', 'servicemenAssignments'])
             ->where(function ($query) use ($servicemanId) {
                 // Pending rotation request sirf current serviceman ko dikhni
                 // chahiye; purane tried slots ko list se filter karo.
@@ -1522,33 +1522,50 @@ class BookingController extends Controller
                     $amounts = \Modules\BookingModule\Entities\BookingDetailsAmount::where('booking_id', $booking->id)
                         ->whereNull('booking_repeat_id')
                         ->first();
+
+                    // Purani bookings (is code update se pehle complete hui) ka
+                    // amount snapshot save nahi hua tha -> runtime par provider
+                    // config se commission nikaal lo taaki 0 0 na dikhe.
                     if ($amounts) {
-                        if (!array_key_exists($booking->provider_id, $providerCache)) {
-                            $providerCache[$booking->provider_id] = DB::table('providers')->where('id', $booking->provider_id)->first();
-                        }
-                        $breakdown = \Modules\ProviderManagement\Lib\PendingCollectionService::bookingDueBreakdown(
-                            $providerCache[$booking->provider_id],
-                            (object) [
-                                'extra_fee' => $booking->extra_fee,
-                                'total_tax_amount' => $booking->total_tax_amount,
-                                'platform_fee' => $booking->platform_fee ?? 0,
-                                'admin_commission' => $amounts->admin_commission,
-                                'provider_commission' => $amounts->provider_commission,
-                                'serviceman_earning' => $amounts->serviceman_earning,
-                                'discount_by_admin' => $amounts->discount_by_admin ?? 0,
-                                'coupon_discount_by_admin' => $amounts->coupon_discount_by_admin ?? 0,
-                                'campaign_discount_by_admin' => $amounts->campaign_discount_by_admin ?? 0,
-                            ]
-                        );
-                        $booking->your_amount = $breakdown['serviceman_earning'];
-                        $booking->your_earning_breakdown = [
-                            'your_earning' => $breakdown['serviceman_earning'],
-                            'total_return' => $breakdown['due'],
-                            'admin_due' => $breakdown['admin_due'],
-                            'provider_due' => $breakdown['provider_due'],
-                            'currency_symbol' => currency_symbol(),
+                        $shareAmounts = [
+                            'admin_commission' => $amounts->admin_commission,
+                            'provider_commission' => $amounts->provider_commission,
+                            'serviceman_earning' => $amounts->serviceman_earning,
+                            'discount_by_admin' => $amounts->discount_by_admin ?? 0,
+                            'coupon_discount_by_admin' => $amounts->coupon_discount_by_admin ?? 0,
+                            'campaign_discount_by_admin' => $amounts->campaign_discount_by_admin ?? 0,
+                        ];
+                    } else {
+                        $computed = $this->calculateCommissionDetails($booking);
+                        $shareAmounts = [
+                            'admin_commission' => $computed['adminCommission'],
+                            'provider_commission' => $computed['providerCommission'],
+                            'serviceman_earning' => $computed['servicemanEarning'],
+                            'discount_by_admin' => 0,
+                            'coupon_discount_by_admin' => 0,
+                            'campaign_discount_by_admin' => 0,
                         ];
                     }
+
+                    if (!array_key_exists($booking->provider_id, $providerCache)) {
+                        $providerCache[$booking->provider_id] = DB::table('providers')->where('id', $booking->provider_id)->first();
+                    }
+                    $breakdown = \Modules\ProviderManagement\Lib\PendingCollectionService::bookingDueBreakdown(
+                        $providerCache[$booking->provider_id],
+                        (object) array_merge($shareAmounts, [
+                            'extra_fee' => $booking->extra_fee,
+                            'total_tax_amount' => $booking->total_tax_amount,
+                            'platform_fee' => $booking->platform_fee ?? 0,
+                        ])
+                    );
+                    $booking->your_amount = $breakdown['serviceman_earning'];
+                    $booking->your_earning_breakdown = [
+                        'your_earning' => $breakdown['serviceman_earning'],
+                        'total_return' => $breakdown['due'],
+                        'admin_due' => $breakdown['admin_due'],
+                        'provider_due' => $breakdown['provider_due'],
+                        'currency_symbol' => currency_symbol(),
+                    ];
                 }
             }
 

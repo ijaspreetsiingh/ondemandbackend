@@ -57,13 +57,17 @@ class PendingCollectionController extends Controller
             }
         }
 
-        $providerPayable = (float) ($provider->owner?->account?->account_payable ?? 0);
+        // "Due to Admin" seedha ledger (accounts.account_payable) se nahi lo —
+        // wo purani bookings ke liye galat/demo value de raha tha. Live booking
+        // data (har completed cash booking ka admin hissa minus jo admin ko
+        // already de diya) se nikaalo taaki purani bookings bhi count hon.
+        $adminDue = PendingCollectionService::providerAdminDue($provider->id);
 
         return response()->json(response_formatter(DEFAULT_200, [
             'total_pending' => round($totalPending, 2),
             'total_due' => round($totalDue, 2),
             'total_collected' => round($totalCollected, 2),
-            'provider_payable' => round($providerPayable, 2),
+            'provider_payable' => round((float) $adminDue['due'], 2),
             'total_servicemen' => $list['total'],
             'overdue_servicemen' => $overdueCount,
             'overdue_days_threshold' => PendingCollectionService::overdueDaysThreshold(),
@@ -80,41 +84,56 @@ class PendingCollectionController extends Controller
         $provider = $request->user()->provider;
         $userId = $request->user()->id;
 
-        $transactions = DB::table('transactions as t')
-            ->leftJoin('bookings as b', 'b.id', '=', 't.booking_id')
+        // Booking-wise admin charges ka source live booking data rakho (sirf
+        // transactions ledger nahi) — taaki purani bookings, jinka ledger entry
+        // ya snapshot nahi bana, wo bhi is list me aa jaayen aur header ke
+        // "Due to Admin" se bilkul match kare.
+        $rows = PendingCollectionService::cashBookingRows($provider->id);
+        $owners = providerChargeOwners($provider);
+
+        $meta = DB::table('bookings as b')
             ->leftJoin('categories as sc', 'sc.id', '=', 'b.sub_category_id')
             ->leftJoin('categories as mc', 'mc.id', '=', 'b.category_id')
-            ->where('t.from_user_id', $userId)
-            ->whereIn('t.trx_type', ['payable_commission', 'payable_extra_fee', 'payable_tax'])
-            ->where('t.credit', '>', 0)
-            ->orderBy('t.created_at')
-            ->orderBy('t.id')
+            ->whereIn('b.id', $rows->pluck('booking_id')->all())
             ->get([
-                't.id', 't.booking_id', 't.trx_type', 't.credit', 't.created_at',
-                'b.readable_id', 'b.created_at as booking_created_at',
+                'b.id', 'b.readable_id', 'b.created_at',
                 'sc.name as sub_category_name', 'mc.name as category_name',
-            ]);
+            ])->keyBy('id');
 
-        $entries = $transactions->groupBy(fn($row) => (string) ($row->booking_id ?: 'unlinked-' . $row->id))
-            ->map(function ($rows) {
-                $first = $rows->first();
-                $charges = ['payable_commission' => 0.0, 'payable_extra_fee' => 0.0, 'payable_tax' => 0.0];
-                foreach ($rows as $row) {
-                    $charges[$row->trx_type] = round($charges[$row->trx_type] + (float) $row->credit, 2);
-                }
-                return (object) [
-                    'booking_id' => $first->booking_id,
-                    'readable_id' => $first->readable_id,
-                    'service_name' => $first->sub_category_name ?: ($first->category_name ?: '—'),
-                    'booking_created_at' => $first->booking_created_at ?: $first->created_at,
-                    'admin_commission' => $charges['payable_commission'],
-                    'extra_fee' => $charges['payable_extra_fee'],
-                    'tax' => $charges['payable_tax'],
-                    'due_amount' => round(array_sum($charges), 2),
-                    'paid_amount' => 0.0,
-                    'payment_history' => [],
-                ];
-            })->values();
+        $entries = collect();
+        foreach ($rows as $row) {
+            $breakdown = PendingCollectionService::bookingDueBreakdown($provider, $row);
+            $adminDue = round((float) $breakdown['admin_due'], 2);
+
+            // Admin ka hissa 0 hone par wo booking admin-ledger me nahi aati.
+            if ($adminDue <= 0.009) {
+                continue;
+            }
+
+            $extraFee = (($owners['extra_fee'] ?? 'admin') === 'admin')
+                ? round((float) ($row->extra_fee ?? 0), 2) : 0.0;
+            $tax = (($owners['tax'] ?? 'provider') === 'admin')
+                ? round((float) ($row->total_tax_amount ?? 0), 2) : 0.0;
+
+            $bookingMeta = $meta[$row->booking_id] ?? null;
+
+            $entries->push((object) [
+                'booking_id' => $row->booking_id,
+                'readable_id' => $bookingMeta->readable_id ?? null,
+                'service_name' => $bookingMeta
+                    ? ($bookingMeta->sub_category_name ?: ($bookingMeta->category_name ?: '—'))
+                    : '—',
+                'booking_created_at' => $bookingMeta->created_at ?? $row->created_at,
+                // commission display = admin ka hissa minus routed extra fee/tax
+                'admin_commission' => round(max($adminDue - $extraFee - $tax, 0), 2),
+                'extra_fee' => $extraFee,
+                'tax' => $tax,
+                'due_amount' => $adminDue,
+                'paid_amount' => 0.0,
+                'payment_history' => [],
+            ]);
+        }
+        $entries = $entries->values();
 
         $remaining = $entries->map(fn($entry) => (float) $entry->due_amount)->all();
         $receipts = DB::table('transactions')
@@ -153,15 +172,17 @@ class PendingCollectionController extends Controller
             $entry->pending_amount = round(max($remaining[$index] ?? 0, 0), 2);
         }
 
-        $totalAccrued = round($transactions->sum('credit'), 2);
-        $totalCollected = round($receipts->sum('debit'), 2);
-        $accountPayable = round((float) ($provider->owner?->account?->account_payable ?? 0), 2);
+        $totalAccrued = round((float) $entries->sum('due_amount'), 2);
+        $totalCollected = round((float) $receipts->sum('debit'), 2);
+        $providerPayable = round(max($totalAccrued - $totalCollected, 0), 2);
 
         return response()->json(response_formatter(DEFAULT_200, [
-            'provider_payable' => $accountPayable,
+            'provider_payable' => $providerPayable,
             'total_accrued' => $totalAccrued,
             'total_collected' => $totalCollected,
-            'ledger_adjustment' => round($accountPayable - ($totalAccrued - $totalCollected), 2),
+            // Ab header bhi isi live data se banta hai, isliye koi ledger
+            // adjustment dikhane ki zarurat nahi (0 = card hidden).
+            'ledger_adjustment' => 0,
             'bookings' => $entries->sortByDesc('booking_created_at')->values(),
             'payment_history' => $receipts->sortByDesc('created_at')->values(),
             'currency_symbol' => currency_symbol(),

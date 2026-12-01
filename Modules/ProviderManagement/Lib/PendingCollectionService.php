@@ -5,6 +5,7 @@ namespace Modules\ProviderManagement\Lib;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Modules\BookingModule\Entities\Booking;
 
 /**
  * Cash-after-service ke baad banne wale pending commission ka calculation.
@@ -57,13 +58,15 @@ class PendingCollectionService
      */
     public static function cashBookingRows(string $providerId, ?string $servicemanId = null, ?string $from = null, ?string $to = null): Collection
     {
-        return DB::table('bookings as b')
-            ->join('booking_details_amounts as a', 'a.booking_id', '=', 'b.id')
+        $rows = DB::table('bookings as b')
+            ->leftJoin('booking_details_amounts as a', 'a.booking_id', '=', 'b.id')
             ->where('b.provider_id', $providerId)
             ->where('b.payment_method', 'cash_after_service')
             ->where('b.booking_status', 'completed')
             ->whereNotNull('b.serviceman_id')
-            ->whereNull('a.booking_repeat_id')
+            ->where(function ($q) {
+                $q->whereNull('a.booking_repeat_id')->orWhereNull('a.id');
+            })
             ->when($servicemanId, fn($q) => $q->where('b.serviceman_id', $servicemanId))
             ->when($from, fn($q) => $q->whereDate('b.created_at', '>=', $from))
             ->when($to, fn($q) => $q->whereDate('b.created_at', '<=', $to))
@@ -83,6 +86,96 @@ class PendingCollectionService
             )
             ->orderBy('b.created_at')
             ->get();
+
+        // Purani (is code update se pehle complete hui) bookings ka
+        // booking_details_amounts snapshot save hi nahi hua tha. Pehle INNER JOIN
+        // ki wajah se aisi bookings poori list se bahar ho jaati thin (pending
+        // kam dikhta tha). Ab LEFT JOIN se row aati hai — usme commission columns
+        // khaali hote hain, isliye runtime par provider config se nikaal ke
+        // bhar dete hain. Isse purani bookings bhi 0 0 ke bajaye asli amount
+        // dikhati hain.
+        return self::withRuntimeCommissions($rows);
+    }
+
+    /**
+     * Jin rows ka commission snapshot maujood nahi (purani bookings), unke
+     * admin/provider/serviceman shares runtime par nikaal kar bhar do taaki
+     * aage ka poora due/earning math bina change chale.
+     *
+     * @param  Collection<int, object>  $rows
+     * @return Collection<int, object>
+     */
+    private static function withRuntimeCommissions(Collection $rows): Collection
+    {
+        $needsFill = $rows->filter(fn($row) => $row->admin_commission === null);
+        if ($needsFill->isEmpty()) {
+            return $rows;
+        }
+
+        foreach ($needsFill as $row) {
+            $row->admin_commission = 0;
+            $row->provider_commission = 0;
+            $row->serviceman_earning = 0;
+            $row->discount_by_admin = 0;
+            $row->coupon_discount_by_admin = 0;
+            $row->campaign_discount_by_admin = 0;
+
+            $booking = Booking::find($row->booking_id);
+            if (!$booking) {
+                continue;
+            }
+
+            $computed = $booking->calculateCommissionDetails($booking);
+            $row->admin_commission = round((float) $computed['adminCommission'], 2);
+            $row->provider_commission = round((float) $computed['providerCommission'], 2);
+            $row->serviceman_earning = round((float) $computed['servicemanEarning'], 2);
+
+            // Snapshot ka admin_commission GROSS hota hai (usme admin ke diye
+            // gaye discount ka hissa shaamil hai). Purani booking me wo alag
+            // column me nahi milta, isliye gross - net ka farak discount column
+            // me daal dete hain taaki net admin due ledger ke barabar aaye.
+            $adminDiscount = (float) $computed['adminCommission'] - (float) $computed['adminCommissionWithoutCost'];
+            if ($adminDiscount > 0) {
+                $row->discount_by_admin = round($adminDiscount, 2);
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Admin ka provider par pending — "Due to Admin".
+     *
+     * Ledger me ye `accounts.account_payable` hota hai, lekin purani bookings ka
+     * ledger entry bhi nahi bana tha, isliye live booking data se nikaalte hain:
+     *  - har completed cash booking ka admin hissa (net admin commission +
+     *    owner-admin wale extra fee / tax), minus
+     *  - jo provider ne admin ko already pay kar diya (paid_commission debits).
+     */
+    public static function providerAdminDue(string $providerId): array
+    {
+        $provider = DB::table('providers')->where('id', $providerId)->first();
+        $accrued = 0.0;
+
+        if ($provider) {
+            foreach (self::cashBookingRows($providerId) as $row) {
+                $accrued += (float) self::bookingDueBreakdown($provider, $row)['admin_due'];
+            }
+        }
+
+        $providerUserId = DB::table('providers')->where('id', $providerId)->value('user_id');
+        $collected = $providerUserId
+            ? (float) DB::table('transactions')
+                ->where('from_user_id', $providerUserId)
+                ->where('trx_type', 'paid_commission')
+                ->sum('debit')
+            : 0.0;
+
+        return [
+            'accrued' => round($accrued, 2),
+            'collected' => round($collected, 2),
+            'due' => round(max($accrued - $collected, 0), 2),
+        ];
     }
 
     /**
