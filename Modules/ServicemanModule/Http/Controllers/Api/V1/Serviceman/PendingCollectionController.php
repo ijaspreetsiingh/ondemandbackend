@@ -126,14 +126,7 @@ class PendingCollectionController extends Controller
         $remaining = $collected;
         $marked = [];
         foreach ($allRows as $row) {
-            $breakdown = PendingCollectionService::bookingDueBreakdown($provider, (object) [
-                'extra_fee' => $row->extra_fee,
-                'total_tax_amount' => $row->total_tax_amount,
-                'platform_fee' => $row->platform_fee ?? 0,
-                'admin_commission' => $row->admin_commission,
-                'provider_commission' => $row->provider_commission,
-                'serviceman_earning' => $row->serviceman_earning,
-            ]);
+            $breakdown = PendingCollectionService::bookingDueBreakdown($provider, $row);
 
             $due = $breakdown['due'];
             if ($remaining >= $due) {
@@ -198,14 +191,7 @@ class PendingCollectionController extends Controller
         $provider = DB::table('providers')->where('id', $serviceman->provider_id)->first();
         $threshold = PendingCollectionService::overdueDaysThreshold();
 
-        $share = PendingCollectionService::bookingDueBreakdown($provider, (object) [
-            'extra_fee' => $row->extra_fee,
-            'total_tax_amount' => $row->total_tax_amount,
-            'platform_fee' => $row->platform_fee ?? 0,
-            'admin_commission' => $row->admin_commission,
-            'provider_commission' => $row->provider_commission,
-            'serviceman_earning' => $row->serviceman_earning,
-        ]);
+        $share = PendingCollectionService::bookingDueBreakdown($provider, $row);
 
         // Charge breakdown — kaun sa charge kis ko gaya
         $chargeAmounts = [
@@ -238,14 +224,7 @@ class PendingCollectionController extends Controller
             ->get(['id', 'amount', 'note', 'created_at']);
         $dueRemaining = [];
         foreach ($allBookingRows as $bookingRow) {
-            $bookingShare = PendingCollectionService::bookingDueShare($provider, (object) [
-                'extra_fee' => $bookingRow->extra_fee,
-                'total_tax_amount' => $bookingRow->total_tax_amount,
-                'platform_fee' => $bookingRow->platform_fee ?? 0,
-                'admin_commission' => $bookingRow->admin_commission,
-                'provider_commission' => $bookingRow->provider_commission,
-                'serviceman_earning' => $bookingRow->serviceman_earning,
-            ]);
+            $bookingShare = PendingCollectionService::bookingDueShare($provider, $bookingRow);
             $dueRemaining[] = (float) $bookingShare['due'];
         }
 
@@ -332,7 +311,10 @@ class PendingCollectionController extends Controller
                 'mc.name as category_name',
                 'a.admin_commission',
                 'a.provider_commission',
-                'a.serviceman_earning'
+                'a.serviceman_earning',
+                'a.discount_by_admin',
+                'a.coupon_discount_by_admin',
+                'a.campaign_discount_by_admin'
             );
     }
 

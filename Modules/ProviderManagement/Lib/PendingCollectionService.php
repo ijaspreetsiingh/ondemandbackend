@@ -76,7 +76,10 @@ class PendingCollectionService
                 'b.platform_fee',
                 'a.admin_commission',
                 'a.provider_commission',
-                'a.serviceman_earning'
+                'a.serviceman_earning',
+                'a.discount_by_admin',
+                'a.coupon_discount_by_admin',
+                'a.campaign_discount_by_admin'
             )
             ->orderBy('b.created_at')
             ->get();
@@ -98,7 +101,15 @@ class PendingCollectionService
 
         $adjust = providerBookingChargeDueAdjustment($provider, $charges);
 
-        $due = (float) $row->admin_commission + (float) $row->provider_commission + (float) $row->extra_fee + $adjust['due'];
+        // Snapshot ka admin_commission GROSS hota hai (usme admin ke diye gaye
+        // discount/coupon/campaign ki promotional cost bhi shaamil hai). Lekin
+        // customer ne wo discount paisa to diya hi nahi — ledger admin ka NET
+        // commission rakhta hai. Isliye due nikaalne se pehle admin ke discount
+        // hata dete hain, warna serviceman bina_vajah zyada paisa wapas karta
+        // (uski kamai galat kam ho jaati).
+        $netAdminCommission = (float) $row->admin_commission - self::adminDiscountOf($row);
+
+        $due = $netAdminCommission + (float) $row->provider_commission + (float) $row->extra_fee + $adjust['due'];
         $servicemanEarning = (float) $row->serviceman_earning + $adjust['serviceman'];
 
         return [
@@ -108,13 +119,28 @@ class PendingCollectionService
     }
 
     /**
+     * Booking par admin ke diye gaye total discount (promotional cost).
+     * Purani rows me ye columns missing ho sakte hain -> 0.
+     */
+    private static function adminDiscountOf(object $row): float
+    {
+        return (float) ($row->discount_by_admin ?? 0)
+            + (float) ($row->coupon_discount_by_admin ?? 0)
+            + (float) ($row->campaign_discount_by_admin ?? 0);
+    }
+
+    /**
      * Split the amount due back from a Service Man by its configured owner.
      * Platform fee is already included in the stored commission shares.
      */
     public static function bookingDueBreakdown($provider, object $row): array
     {
         $owners = providerChargeOwners($provider);
-        $adminDue = (float) ($row->admin_commission ?? 0);
+
+        // admin_due NET se start hota hai (promotional discount hata ke), ledger
+        // ke hisab se. provider_due baad me residual (due - admin_due) se set
+        // hota hai taaki dono jod kar exactly "due" aaye.
+        $adminDue = (float) ($row->admin_commission ?? 0) - self::adminDiscountOf($row);
         $providerDue = (float) ($row->provider_commission ?? 0);
         $extraFee = (float) ($row->extra_fee ?? 0);
         $tax = (float) ($row->total_tax_amount ?? 0);
@@ -132,10 +158,18 @@ class PendingCollectionService
         }
 
         $share = self::bookingDueShare($provider, $row);
+
+        // Admin ka hissa 0 se neeche nahi ja sakta. Agar admin ka net discount ke
+        // baad negative aa gaya to usko 0 par clamp karo aur bacha hua (shortfall)
+        // provider ke hisse me adjust kar do — isse admin_due + provider_due == due
+        // exactly rehta hai aur serviceman ki total wapasi (due) nahi badalti.
+        $adminDue = round(max($adminDue, 0), 2);
+        $providerDue = round($share['due'] - $adminDue, 2);
+
         return [
             'due' => $share['due'],
-            'admin_due' => round(max($adminDue, 0), 2),
-            'provider_due' => round(max($providerDue, 0), 2),
+            'admin_due' => $adminDue,
+            'provider_due' => $providerDue,
             'serviceman_earning' => $share['serviceman_earning'],
         ];
     }

@@ -1367,6 +1367,9 @@ class BookingController extends Controller
                             'admin_commission' => $bookingDetailsAmount->admin_commission,
                             'provider_commission' => $bookingDetailsAmount->provider_commission,
                             'serviceman_earning' => $bookingDetailsAmount->serviceman_earning,
+                            'discount_by_admin' => $bookingDetailsAmount->discount_by_admin ?? 0,
+                            'coupon_discount_by_admin' => $bookingDetailsAmount->coupon_discount_by_admin ?? 0,
+                            'campaign_discount_by_admin' => $bookingDetailsAmount->campaign_discount_by_admin ?? 0,
                         ]
                     );
                     $yourAmount = $share['serviceman_earning'];
@@ -1532,6 +1535,9 @@ class BookingController extends Controller
                                 'admin_commission' => $amounts->admin_commission,
                                 'provider_commission' => $amounts->provider_commission,
                                 'serviceman_earning' => $amounts->serviceman_earning,
+                                'discount_by_admin' => $amounts->discount_by_admin ?? 0,
+                                'coupon_discount_by_admin' => $amounts->coupon_discount_by_admin ?? 0,
+                                'campaign_discount_by_admin' => $amounts->campaign_discount_by_admin ?? 0,
                             ]
                         );
                         $booking->your_amount = $breakdown['serviceman_earning'];

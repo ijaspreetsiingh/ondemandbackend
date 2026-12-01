@@ -194,7 +194,10 @@ class PendingCollectionController extends Controller
                 'u.last_name as serviceman_last_name',
                 DB::raw('SUM(a.admin_commission) as admin_share'),
                 DB::raw('SUM(a.provider_commission) as provider_share'),
-                DB::raw('SUM(a.serviceman_earning) as serviceman_earning'))
+                DB::raw('SUM(a.serviceman_earning) as serviceman_earning'),
+                DB::raw('SUM(a.discount_by_admin) as admin_discount'),
+                DB::raw('SUM(a.coupon_discount_by_admin) as admin_coupon_discount'),
+                DB::raw('SUM(a.campaign_discount_by_admin) as admin_campaign_discount'))
             ->get();
 
         $allCollections = DB::table('serviceman_cash_collections')
@@ -216,6 +219,9 @@ class PendingCollectionController extends Controller
                     'admin_commission' => $ledger->admin_share,
                     'provider_commission' => $ledger->provider_share,
                     'serviceman_earning' => $ledger->serviceman_earning,
+                    'discount_by_admin' => $ledger->admin_discount ?? 0,
+                    'coupon_discount_by_admin' => $ledger->admin_coupon_discount ?? 0,
+                    'campaign_discount_by_admin' => $ledger->admin_campaign_discount ?? 0,
                 ]);
                 $ledger->admin_due = $bookingSplit['admin_due'];
                 $ledger->provider_due = $bookingSplit['provider_due'];

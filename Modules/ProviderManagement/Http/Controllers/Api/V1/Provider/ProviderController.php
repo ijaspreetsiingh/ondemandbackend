@@ -124,10 +124,16 @@ class ProviderController extends Controller
 
             $get = fn($key) => (float) ($regularSums->$key ?? 0) + (float) ($repeatSums->$key ?? 0);
 
+            // Provider ki APNI NET earning = receivable (provider_earning) MINUS
+            // serviceman ka hissa. Independent mode me snapshot ka provider_earning
+            // gross hota hai (usme serviceman ki kamai mixed hai) — provider app me
+            // sirf apni kamai dikhani hai, isliye serviceman ka paisa nikaal dete hain.
+            $providerNetEarning = $get('provider_earning') - $get('serviceman_earning');
+
             $data[] = ['top_cards' => [
-                'total_earning' => round($get('provider_earning'), 2),
+                'total_earning' => round($providerNetEarning, 2),
                 'earning_breakdown' => [
-                    'provider_earning' => round($get('provider_earning'), 2),
+                    'provider_earning' => round($providerNetEarning, 2),
                     'provider_commission' => round($get('provider_commission'), 2),
                     'admin_commission' => round($get('admin_commission'), 2),
                     'serviceman_earning' => round($get('serviceman_earning'), 2),
@@ -361,26 +367,31 @@ class ProviderController extends Controller
         $yesterdayStart = $now->copy()->subDay()->startOfDay();
         $yesterdayEnd   = $now->copy()->subDay()->endOfDay();
 
-        // Provider's own earning (ledger receivable = provider_earning), so the
-        // admin/serviceman share never gets mixed in. Falls back to
-        // provider_commission for old rows where provider_earning was not stored.
-        $sumEarning = function ($start, $end) use ($providerId) {
+        // Provider's own NET earning = receivable (provider_earning) minus the
+        // serviceman's share, so the admin/serviceman part never gets mixed in.
+        // Falls back to provider_commission for old rows where provider_earning
+        // was not stored.
+        $netEarningExpr = 'SUM(CASE WHEN amounts.provider_earning > 0 THEN amounts.provider_earning ELSE amounts.provider_commission END) - SUM(amounts.serviceman_earning)';
+
+        $sumEarning = function ($start, $end) use ($providerId, $netEarningExpr) {
             $regular = DB::table('booking_details_amounts as amounts')
                 ->join('bookings as booking', 'amounts.booking_id', '=', 'booking.id')
                 ->whereNull('amounts.booking_repeat_id')
                 ->where('booking.provider_id', $providerId)
                 ->where('booking.booking_status', 'completed')
                 ->whereBetween('booking.created_at', [$start, $end])
-                ->sum(DB::raw('CASE WHEN amounts.provider_earning > 0 THEN amounts.provider_earning ELSE amounts.provider_commission END'));
+                ->selectRaw($netEarningExpr . ' as net')
+                ->first();
 
             $repeat = DB::table('booking_details_amounts as amounts')
                 ->join('booking_repeats as booking_repeat', 'amounts.booking_repeat_id', '=', 'booking_repeat.id')
                 ->where('booking_repeat.provider_id', $providerId)
                 ->where('booking_repeat.booking_status', 'completed')
                 ->whereBetween('booking_repeat.created_at', [$start, $end])
-                ->sum(DB::raw('CASE WHEN amounts.provider_earning > 0 THEN amounts.provider_earning ELSE amounts.provider_commission END'));
+                ->selectRaw($netEarningExpr . ' as net')
+                ->first();
 
-            return (float) $regular + (float) $repeat;
+            return (float) ($regular->net ?? 0) + (float) ($repeat->net ?? 0);
         };
 
         // Current
@@ -437,7 +448,7 @@ class ProviderController extends Controller
                 ->where('booking.booking_status', 'completed')
                 ->whereYear('booking.created_at', $selectedYear)
                 ->whereMonth('booking.created_at', $selectedMonth)
-                ->selectRaw('SUM(CASE WHEN amounts.provider_commission > 0 THEN amounts.provider_commission ELSE amounts.provider_earning END) as total, DAY(booking.created_at) as day')
+                ->selectRaw($netEarningExpr . ' as total, DAY(booking.created_at) as day')
                 ->groupByRaw('DAY(booking.created_at)');
 
             $repeatChart = DB::table('booking_details_amounts as amounts')
@@ -446,7 +457,7 @@ class ProviderController extends Controller
                 ->where('booking_repeat.booking_status', 'completed')
                 ->whereYear('booking_repeat.created_at', $selectedYear)
                 ->whereMonth('booking_repeat.created_at', $selectedMonth)
-                ->selectRaw('SUM(CASE WHEN amounts.provider_commission > 0 THEN amounts.provider_commission ELSE amounts.provider_earning END) as total, DAY(booking_repeat.created_at) as day')
+                ->selectRaw($netEarningExpr . ' as total, DAY(booking_repeat.created_at) as day')
                 ->groupByRaw('DAY(booking_repeat.created_at)');
 
             $dailyRows = DB::query()->fromSub($regularChart->unionAll($repeatChart), 'earning_rows')

@@ -1414,17 +1414,24 @@ if (!function_exists('providerBookingEarningBreakdown')) {
     {
         $providerEarning = (float) ($amounts->provider_earning ?? 0);
         $providerCommission = (float) ($amounts->provider_commission ?? 0);
+        $servicemanEarning = (float) ($amounts->serviceman_earning ?? 0);
 
         // Purani rows me provider_earning 0 ho sakta hai — tab commission fallback.
         if ($providerEarning <= 0 && $providerCommission > 0) {
             $providerEarning = $providerCommission;
         }
 
+        // Snapshot ka provider_earning "receivable" (gross) hota hai — independent
+        // mode me usme serviceman ki kamai bhi mixed hoti hai. Provider ko sirf
+        // apni NET earning dikhani hai, isliye serviceman ka hissa nikaal dete hain
+        // (admin ka paisa receivable me pehle se hi nahi hota).
+        $providerNetEarning = $providerEarning - $servicemanEarning;
+
         return [
-            'provider_earning' => round($providerEarning, 2),
+            'provider_earning' => round($providerNetEarning, 2),
             'provider_commission' => round($providerCommission, 2),
             'admin_commission' => round((float) ($amounts->admin_commission ?? 0), 2),
-            'serviceman_earning' => round((float) ($amounts->serviceman_earning ?? 0), 2),
+            'serviceman_earning' => round($servicemanEarning, 2),
             'platform_fee' => round((float) ($amounts->platform_fee ?? 0), 2),
             'currency_symbol' => currency_symbol(),
         ];
