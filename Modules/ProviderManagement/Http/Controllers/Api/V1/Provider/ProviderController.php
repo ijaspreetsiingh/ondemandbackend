@@ -95,20 +95,45 @@ class ProviderController extends Controller
         if (in_array('top_cards', $request['sections'])) {
             $provider = $request->user()->provider;
             $providerId = $provider->id;
-            // Provider's own commission earning (all time), not serviceman share.
-            $totalCommission = (float) DB::table('booking_details_amounts as amounts')
+
+            // Provider ki APNI earning (ledger receivable = provider_earning) —
+            // isme admin ka ya serviceman ka paisa mix nahi hota. Breakdown bhi
+            // saath bhejte hain taaki app transparency dikha sake.
+            $sumSelect = "
+                SUM(CASE WHEN amounts.provider_earning > 0 THEN amounts.provider_earning ELSE amounts.provider_commission END) as provider_earning,
+                SUM(amounts.provider_commission) as provider_commission,
+                SUM(amounts.admin_commission) as admin_commission,
+                SUM(amounts.serviceman_earning) as serviceman_earning,
+                SUM(amounts.platform_fee) as platform_fee
+            ";
+
+            $regularSums = DB::table('booking_details_amounts as amounts')
                 ->join('bookings as booking', 'amounts.booking_id', '=', 'booking.id')
                 ->whereNull('amounts.booking_repeat_id')
                 ->where('booking.provider_id', $providerId)
                 ->where('booking.booking_status', 'completed')
-                ->sum(DB::raw('CASE WHEN amounts.provider_commission > 0 THEN amounts.provider_commission ELSE amounts.provider_earning END'));
-            $totalCommission += (float) DB::table('booking_details_amounts as amounts')
+                ->selectRaw($sumSelect)
+                ->first();
+
+            $repeatSums = DB::table('booking_details_amounts as amounts')
                 ->join('booking_repeats as booking_repeat', 'amounts.booking_repeat_id', '=', 'booking_repeat.id')
                 ->where('booking_repeat.provider_id', $providerId)
                 ->where('booking_repeat.booking_status', 'completed')
-                ->sum(DB::raw('CASE WHEN amounts.provider_commission > 0 THEN amounts.provider_commission ELSE amounts.provider_earning END'));
+                ->selectRaw($sumSelect)
+                ->first();
+
+            $get = fn($key) => (float) ($regularSums->$key ?? 0) + (float) ($repeatSums->$key ?? 0);
+
             $data[] = ['top_cards' => [
-                'total_earning' => round($totalCommission, 2),
+                'total_earning' => round($get('provider_earning'), 2),
+                'earning_breakdown' => [
+                    'provider_earning' => round($get('provider_earning'), 2),
+                    'provider_commission' => round($get('provider_commission'), 2),
+                    'admin_commission' => round($get('admin_commission'), 2),
+                    'serviceman_earning' => round($get('serviceman_earning'), 2),
+                    'platform_fee' => round($get('platform_fee'), 2),
+                    'currency_symbol' => currency_symbol(),
+                ],
                 'total_subscribed_services' => $this->subscribedService->where('provider_id', $request->user()->provider->id)
                     ->with(['sub_category'])
                     ->whereHas('category', function ($query) {
@@ -336,8 +361,9 @@ class ProviderController extends Controller
         $yesterdayStart = $now->copy()->subDay()->startOfDay();
         $yesterdayEnd   = $now->copy()->subDay()->endOfDay();
 
-        // Provider's own commission earning (not serviceman share).
-        // Falls back to provider_earning for old rows where provider_commission was not stored.
+        // Provider's own earning (ledger receivable = provider_earning), so the
+        // admin/serviceman share never gets mixed in. Falls back to
+        // provider_commission for old rows where provider_earning was not stored.
         $sumEarning = function ($start, $end) use ($providerId) {
             $regular = DB::table('booking_details_amounts as amounts')
                 ->join('bookings as booking', 'amounts.booking_id', '=', 'booking.id')
@@ -345,14 +371,14 @@ class ProviderController extends Controller
                 ->where('booking.provider_id', $providerId)
                 ->where('booking.booking_status', 'completed')
                 ->whereBetween('booking.created_at', [$start, $end])
-                ->sum(DB::raw('CASE WHEN amounts.provider_commission > 0 THEN amounts.provider_commission ELSE amounts.provider_earning END'));
+                ->sum(DB::raw('CASE WHEN amounts.provider_earning > 0 THEN amounts.provider_earning ELSE amounts.provider_commission END'));
 
             $repeat = DB::table('booking_details_amounts as amounts')
                 ->join('booking_repeats as booking_repeat', 'amounts.booking_repeat_id', '=', 'booking_repeat.id')
                 ->where('booking_repeat.provider_id', $providerId)
                 ->where('booking_repeat.booking_status', 'completed')
                 ->whereBetween('booking_repeat.created_at', [$start, $end])
-                ->sum(DB::raw('CASE WHEN amounts.provider_commission > 0 THEN amounts.provider_commission ELSE amounts.provider_earning END'));
+                ->sum(DB::raw('CASE WHEN amounts.provider_earning > 0 THEN amounts.provider_earning ELSE amounts.provider_commission END'));
 
             return (float) $regular + (float) $repeat;
         };

@@ -70,6 +70,9 @@ class PendingCollectionController extends Controller
         return response()->json(response_formatter(DEFAULT_200, [
             'total_earning' => (float) $snapshot['earning'],
             'total_due' => (float) $snapshot['due'],
+            'total_admin_due' => (float) ($snapshot['admin_due'] ?? 0),
+            'total_provider_due' => (float) ($snapshot['provider_due'] ?? 0),
+            'total_return' => (float) ($snapshot['total_return'] ?? $snapshot['due']),
             'total_paid' => (float) $snapshot['collected'],
             'pending_amount' => (float) $snapshot['pending'],
             'completed_cash_bookings' => $completedCashBookings,
@@ -123,15 +126,16 @@ class PendingCollectionController extends Controller
         $remaining = $collected;
         $marked = [];
         foreach ($allRows as $row) {
-            $share = PendingCollectionService::bookingDueShare($provider, (object) [
+            $breakdown = PendingCollectionService::bookingDueBreakdown($provider, (object) [
                 'extra_fee' => $row->extra_fee,
                 'total_tax_amount' => $row->total_tax_amount,
+                'platform_fee' => $row->platform_fee ?? 0,
                 'admin_commission' => $row->admin_commission,
                 'provider_commission' => $row->provider_commission,
                 'serviceman_earning' => $row->serviceman_earning,
             ]);
 
-            $due = $share['due'];
+            $due = $breakdown['due'];
             if ($remaining >= $due) {
                 $remaining -= $due;
                 $pending = 0.0;
@@ -149,8 +153,10 @@ class PendingCollectionController extends Controller
                 'category_name' => $row->category_name,
                 'booking_date' => $row->created_at,
                 'collected_from_customer' => round((float) $row->total_booking_amount, 2),
-                'your_earning' => $share['serviceman_earning'],
-                'provider_due' => $due,
+                'your_earning' => $breakdown['serviceman_earning'],
+                'total_return' => $due,
+                'admin_due' => $breakdown['admin_due'],
+                'provider_due' => $breakdown['provider_due'],
                 'paid_to_provider' => round(max($due - $pending, 0), 2),
                 'pending_amount' => $pending,
                 'is_settled' => $pending <= 0,
@@ -192,7 +198,7 @@ class PendingCollectionController extends Controller
         $provider = DB::table('providers')->where('id', $serviceman->provider_id)->first();
         $threshold = PendingCollectionService::overdueDaysThreshold();
 
-        $share = PendingCollectionService::bookingDueShare($provider, (object) [
+        $share = PendingCollectionService::bookingDueBreakdown($provider, (object) [
             'extra_fee' => $row->extra_fee,
             'total_tax_amount' => $row->total_tax_amount,
             'platform_fee' => $row->platform_fee ?? 0,
@@ -283,9 +289,12 @@ class PendingCollectionController extends Controller
                 'collected_from_customer' => round((float) $row->total_booking_amount, 2),
             ],
             'your_amount' => $share['serviceman_earning'],
+            'your_earning' => $share['serviceman_earning'],
             'admin_commission' => round((float) $row->admin_commission, 2),
             'provider_commission' => round((float) $row->provider_commission, 2),
-            'provider_due' => $share['due'],
+            'total_return' => $share['due'],
+            'admin_due' => $share['admin_due'],
+            'provider_due' => $share['provider_due'],
             'paid_to_provider' => $paidToProvider,
             'payment_history' => $paymentHistory,
             'due_date' => $dueAt?->toDateString(),

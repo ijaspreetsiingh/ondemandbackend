@@ -146,7 +146,7 @@ class BookingController extends Controller
         $bookings = $this->booking
             ->with(['customer', 'subCategory:id,name', 'detail.variation', 'serviceman.user', 'status_histories', 'repeat.serviceman.user', 'repeat.detail.variation', 'repeat.statusHistories', 'booking_offline_payments' => function ($query) {
                     $query->first() ?? [];
-            }])
+            }, 'details_amounts'])
             ->when(!in_array($request['booking_status'], ['pending', 'all']), function ($query) use ($providerId, $request, $maxBookingAmount) {
                 $query->ofBookingStatus($request['booking_status'])
                     ->where('provider_id', $providerId)
@@ -205,6 +205,13 @@ class BookingController extends Controller
                 $booking->repeats = $sortedRepeats->values()->toArray();
             }
             unset($booking->repeat);
+
+            // Booking card par provider ki apni earning (admin/serviceman alag).
+            $amounts = $booking->details_amounts->firstWhere('booking_repeat_id', null);
+            $booking['earning_breakdown'] = ($booking->booking_status === 'completed' && $amounts)
+                ? providerBookingEarningBreakdown($booking, $amounts)
+                : null;
+            unset($booking->details_amounts);
         }
 
         return response()->json(response_formatter(DEFAULT_200, [
@@ -815,6 +822,15 @@ class BookingController extends Controller
             unset($booking->servicemenAssignments);
             $booking['assignment_trail'] = $assignmentTrail;
             $booking['assignment_trail_count'] = count($assignmentTrail);
+
+            // Provider ki apni earning ka breakdown (admin/serviceman ka paisa
+            // alag) — booking details me transparency ke liye.
+            $amounts = \Modules\BookingModule\Entities\BookingDetailsAmount::where('booking_id', $booking->id)
+                ->whereNull('booking_repeat_id')
+                ->first();
+            $booking['earning_breakdown'] = $amounts
+                ? providerBookingEarningBreakdown($booking, $amounts)
+                : null;
 
             return response()->json(response_formatter(DEFAULT_200, $booking), 200);
         }

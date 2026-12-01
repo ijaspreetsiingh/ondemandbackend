@@ -1397,6 +1397,40 @@ if (!function_exists('providerIsIndependent')) {
     }
 }
 
+if (!function_exists('providerBookingEarningBreakdown')) {
+    /**
+     * Ek booking par provider ki APNI earning ka saaf breakdown — jisme admin ka
+     * ya serviceman ka paisa mix na ho.
+     *
+     *  - provider_earning : provider ko finally milne wala amount (ledger
+     *    receivable, single source of truth — web reports bhi yahi use karte hain).
+     *  - admin_commission : admin ka hissa.
+     *  - serviceman_earning : serviceman ka hissa (independent mode).
+     *  - platform_fee : payment/platform fee (agar alag store hui ho).
+     *
+     * @param  object|null  $amounts  booking_details_amounts row
+     */
+    function providerBookingEarningBreakdown($booking, $amounts): array
+    {
+        $providerEarning = (float) ($amounts->provider_earning ?? 0);
+        $providerCommission = (float) ($amounts->provider_commission ?? 0);
+
+        // Purani rows me provider_earning 0 ho sakta hai — tab commission fallback.
+        if ($providerEarning <= 0 && $providerCommission > 0) {
+            $providerEarning = $providerCommission;
+        }
+
+        return [
+            'provider_earning' => round($providerEarning, 2),
+            'provider_commission' => round($providerCommission, 2),
+            'admin_commission' => round((float) ($amounts->admin_commission ?? 0), 2),
+            'serviceman_earning' => round((float) ($amounts->serviceman_earning ?? 0), 2),
+            'platform_fee' => round((float) ($amounts->platform_fee ?? 0), 2),
+            'currency_symbol' => currency_symbol(),
+        ];
+    }
+}
+
 if (!function_exists('providerAllowedPaymentMethods')) {
     /**
      * Allowed payment methods for this provider as array of keys.

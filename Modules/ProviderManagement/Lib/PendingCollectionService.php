@@ -177,6 +177,40 @@ class PendingCollectionService
     }
 
     /**
+     * Serviceman jo paisa provider ko wapas deta hai, uska owner-wise split —
+     * kitna admin ka aur kitna provider ka apna. serviceman-wise grouped.
+     *
+     * Serviceman customer se pura cash leta hai aur usme se (admin_commission +
+     * provider_commission + routed extra charges) provider ko wapas deta hai.
+     * Usme admin aur provider dono ka hissa mix hota hai — isliye alag-alag
+     * dikhana zaroori hai.
+     *
+     * @return Collection  serviceman_id => array{admin_due: float, provider_due: float, total_return: float}
+     */
+    public static function servicemanDueSplitMap(string $providerId, ?string $from = null, ?string $to = null): Collection
+    {
+        $provider = DB::table('providers')->where('id', $providerId)->first();
+        $rows = self::cashBookingRows($providerId, null, $from, $to);
+
+        return $rows
+            ->groupBy('serviceman_id')
+            ->map(function ($group) use ($provider) {
+                $admin = 0.0;
+                $prov = 0.0;
+                foreach ($group as $row) {
+                    $breakdown = self::bookingDueBreakdown($provider, $row);
+                    $admin += (float) $breakdown['admin_due'];
+                    $prov += (float) $breakdown['provider_due'];
+                }
+                return [
+                    'admin_due' => round($admin, 2),
+                    'provider_due' => round($prov, 2),
+                    'total_return' => round($admin + $prov, 2),
+                ];
+            });
+    }
+
+    /**
      * Provider ne ab tak apne servicemen se jo cash recover kiya.
      *
      * @return Collection  serviceman_id => collected (float)
@@ -318,10 +352,13 @@ class PendingCollectionService
         return self::cashBookingRows($providerId, $servicemanId, $from, $to)
             ->map(function ($row) use ($provider) {
                 $share = self::bookingDueShare($provider, $row);
+                $breakdown = self::bookingDueBreakdown($provider, $row);
                 return (object) [
                     'booking_id' => $row->booking_id,
                     'created_at' => $row->created_at,
                     'amount' => $share['due'],
+                    'admin_due' => $breakdown['admin_due'],
+                    'provider_due' => $breakdown['provider_due'],
                     'serviceman_earning' => $share['serviceman_earning'],
                 ];
             })
@@ -339,6 +376,8 @@ class PendingCollectionService
         $collected = (float) (self::collectedMap($providerId, $from, $to)[$servicemanId] ?? 0);
         $pending = round(max($due - $collected, 0), 2);
         $earning = (float) (self::servicemanEarningMap($providerId, $from, $to)[$servicemanId] ?? 0);
+        $split = self::servicemanDueSplitMap($providerId, $from, $to)[$servicemanId]
+            ?? ['admin_due' => 0.0, 'provider_due' => 0.0, 'total_return' => 0.0];
 
         $entries = self::servicemanCommissionEntries($providerId, $servicemanId, $from, $to);
         $items = $entries->map(fn($e) => [
@@ -352,6 +391,9 @@ class PendingCollectionService
 
         return [
             'due' => round($due, 2),
+            'admin_due' => round((float) $split['admin_due'], 2),
+            'provider_due' => round((float) $split['provider_due'], 2),
+            'total_return' => round((float) $split['total_return'], 2),
             'collected' => round($collected, 2),
             'pending' => $pending,
             'earning' => round($earning, 2),
@@ -465,6 +507,8 @@ class PendingCollectionService
             $oldestAt = self::oldestUnsettledDate($items, $collectedAmount);
             $overdueDays = $oldestAt ? (int) $oldestAt->diffInDays(Carbon::now()) : 0;
             $stat = $stats[$row->serviceman_id] ?? null;
+            $adminDueAmount = round((float) $entries->sum('admin_due'), 2);
+            $providerDueAmount = round((float) $entries->sum('provider_due'), 2);
 
             return [
                 'serviceman_id' => $row->serviceman_id,
@@ -484,6 +528,8 @@ class PendingCollectionService
                 'canceled_bookings' => (int) ($stat->canceled ?? 0),
                 'ongoing_bookings' => (int) ($stat->ongoing ?? 0),
                 'due_amount' => round($dueAmount, 2),
+                'admin_due' => $adminDueAmount,
+                'provider_due' => $providerDueAmount,
                 'collected_amount' => round($collectedAmount, 2),
                 'pending_amount' => round(max($dueAmount - $collectedAmount, 0), 2),
                 'earning_amount' => round($earningAmount, 2),

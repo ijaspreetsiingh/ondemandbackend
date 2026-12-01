@@ -1352,28 +1352,40 @@ class BookingController extends Controller
             // jaata hai. Non-completed booking par snapshot final nahi hota, isliye
             // null bhejte hain (app us row ko chhupa deti hai).
             $yourAmount = null;
+            $yourBreakdown = null;
             if ($booking->booking_status === 'completed') {
                 $bookingDetailsAmount = \Modules\BookingModule\Entities\BookingDetailsAmount::where('booking_id', $booking->id)
                     ->whereNull('booking_repeat_id')
                     ->first();
                 if ($bookingDetailsAmount) {
-                    $share = \Modules\ProviderManagement\Lib\PendingCollectionService::bookingDueShare(
+                    $share = \Modules\ProviderManagement\Lib\PendingCollectionService::bookingDueBreakdown(
                         $booking->provider,
                         (object) [
                             'extra_fee' => $booking->extra_fee,
                             'total_tax_amount' => $booking->total_tax_amount,
+                            'platform_fee' => $booking->platform_fee ?? 0,
                             'admin_commission' => $bookingDetailsAmount->admin_commission,
                             'provider_commission' => $bookingDetailsAmount->provider_commission,
                             'serviceman_earning' => $bookingDetailsAmount->serviceman_earning,
                         ]
                     );
                     $yourAmount = $share['serviceman_earning'];
+                    $yourBreakdown = [
+                        'your_earning' => $share['serviceman_earning'],
+                        'total_return' => $share['due'],
+                        'admin_due' => $share['admin_due'],
+                        'provider_due' => $share['provider_due'],
+                        'admin_commission' => round((float) $bookingDetailsAmount->admin_commission, 2),
+                        'provider_commission' => round((float) $bookingDetailsAmount->provider_commission, 2),
+                        'currency_symbol' => currency_symbol(),
+                    ];
                 }
             }
 
             return response()->json(response_formatter(DEFAULT_200, [
                 'booking' => $booking,
                 'your_amount' => $yourAmount,
+                'your_earning_breakdown' => $yourBreakdown,
                 'accept_remaining_seconds' => $acceptRemaining,
                 'can_accept_assignment' => $canAcceptAssignment,
                 'team' => $team,
@@ -1485,6 +1497,7 @@ class BookingController extends Controller
             ->paginate($request['limit'], ['*'], 'offset', $request['offset'])
             ->withPath('');
 
+            $providerCache = [];
             foreach ($bookings as $booking) {
                 if ($booking->repeat->isNotEmpty()) {
                     $filteredRepeats = $booking->repeat->where('serviceman_id', $servicemanId)->sortBy('readable_id');
@@ -1497,6 +1510,40 @@ class BookingController extends Controller
                 $booking->accept_remaining_seconds = ($mySlot && $mySlot->status === \Modules\BookingModule\Entities\BookingServiceman::STATUS_PENDING && $mySlot->expires_at)
                     ? max(0, $mySlot->expires_at->getTimestamp() - now()->getTimestamp())
                     : 0;
+
+                // Booking card par serviceman ki kamai + provider/admin ko dena
+                // (sirf completed booking par snapshot final hota hai).
+                $booking->your_amount = null;
+                $booking->your_earning_breakdown = null;
+                if ($booking->booking_status === 'completed') {
+                    $amounts = \Modules\BookingModule\Entities\BookingDetailsAmount::where('booking_id', $booking->id)
+                        ->whereNull('booking_repeat_id')
+                        ->first();
+                    if ($amounts) {
+                        if (!array_key_exists($booking->provider_id, $providerCache)) {
+                            $providerCache[$booking->provider_id] = DB::table('providers')->where('id', $booking->provider_id)->first();
+                        }
+                        $breakdown = \Modules\ProviderManagement\Lib\PendingCollectionService::bookingDueBreakdown(
+                            $providerCache[$booking->provider_id],
+                            (object) [
+                                'extra_fee' => $booking->extra_fee,
+                                'total_tax_amount' => $booking->total_tax_amount,
+                                'platform_fee' => $booking->platform_fee ?? 0,
+                                'admin_commission' => $amounts->admin_commission,
+                                'provider_commission' => $amounts->provider_commission,
+                                'serviceman_earning' => $amounts->serviceman_earning,
+                            ]
+                        );
+                        $booking->your_amount = $breakdown['serviceman_earning'];
+                        $booking->your_earning_breakdown = [
+                            'your_earning' => $breakdown['serviceman_earning'],
+                            'total_return' => $breakdown['due'],
+                            'admin_due' => $breakdown['admin_due'],
+                            'provider_due' => $breakdown['provider_due'],
+                            'currency_symbol' => currency_symbol(),
+                        ];
+                    }
+                }
             }
 
         return response()->json(response_formatter(DEFAULT_200, $bookings), 200);
