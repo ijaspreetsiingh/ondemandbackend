@@ -575,6 +575,72 @@ if (!function_exists('completeBookingTransactionForDigitalPayment')) {
         //total booking amount (without commission)
         $booking_amount_without_commission = providerBookingProviderReceivable($booking, $admin_commission);
 
+        $provider = Provider::find($booking['provider_id']);
+        if (providerIsManager($provider)) {
+            $adminChargeSplit = (float) providerBookingChargeSplit($provider, providerBookingChargeAmounts($booking, $provider))['admin'];
+            $adminDue = round(max($admin_commission, 0) + $adminChargeSplit, 2);
+            $servicemanEarning = round((float) BookingDetailsAmount::where('booking_id', $booking->id)->sum('serviceman_earning'), 2);
+            $servicemanUserId = DB::table('servicemen')->where('id', $booking->serviceman_id)->value('user_id');
+            $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
+
+            DB::transaction(function () use ($booking, $adminDue, $servicemanEarning, $admin_user_id, $servicemanUserId, $promotional_cost_by_admin) {
+                $account = Account::where('user_id', $admin_user_id)->lockForUpdate()->first();
+                $account->balance_pending -= (float) $booking->total_booking_amount;
+                $account->received_balance += $adminDue;
+                $account->total_expense += $promotional_cost_by_admin;
+                $account->save();
+
+                $pendingTransaction = Transaction::create([
+                    'ref_trx_id' => null,
+                    'booking_id' => $booking->id,
+                    'trx_type' => TRX_TYPE['pending_amount'],
+                    'debit' => (float) $booking->total_booking_amount,
+                    'credit' => 0,
+                    'balance' => $account->balance_pending,
+                    'from_user_id' => $admin_user_id,
+                    'to_user_id' => $servicemanUserId,
+                    'from_user_account' => ACCOUNT_STATES[0]['value'],
+                    'to_user_account' => null,
+                ]);
+
+                if ($adminDue > 0) {
+                    $account->refresh();
+                    Transaction::create([
+                        'ref_trx_id' => $pendingTransaction->id,
+                        'booking_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['received_commission'],
+                        'debit' => 0,
+                        'credit' => $adminDue,
+                        'balance' => $account->received_balance,
+                        'from_user_id' => $servicemanUserId,
+                        'to_user_id' => $admin_user_id,
+                        'from_user_account' => null,
+                        'to_user_account' => ACCOUNT_STATES[1]['value'],
+                    ]);
+                }
+
+                if ($servicemanUserId && $servicemanEarning > 0) {
+                    $servicemanAccount = Account::firstOrCreate(['user_id' => $servicemanUserId]);
+                    $servicemanAccount = Account::where('user_id', $servicemanUserId)->lockForUpdate()->first();
+                    $servicemanAccount->account_receivable += $servicemanEarning;
+                    $servicemanAccount->save();
+                    Transaction::create([
+                        'ref_trx_id' => $pendingTransaction->id,
+                        'booking_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['receivable_amount'],
+                        'debit' => 0,
+                        'credit' => $servicemanEarning,
+                        'balance' => $servicemanAccount->account_receivable,
+                        'from_user_id' => $admin_user_id,
+                        'to_user_id' => $servicemanUserId,
+                        'from_user_account' => null,
+                        'to_user_account' => ACCOUNT_STATES[3]['value'],
+                    ]);
+                }
+            });
+            return;
+        }
+
         //user ids (from/to)
         $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
         $provider_user_id = get_user_id($booking['provider_id'], PROVIDER_USER_TYPES[0]);
@@ -738,6 +804,76 @@ if (!function_exists('completeBookingRepeatTransactionForDigitalPayment')) {
 
         //total booking amount (without commission)
         $booking_amount_without_commission = providerBookingProviderReceivable($booking, $admin_commission);
+
+        $provider = Provider::find($booking['provider_id']);
+        if (providerIsManager($provider)) {
+            $adminDue = round(max($admin_commission, 0) + (float) providerBookingChargeSplit(
+                $provider,
+                providerBookingChargeAmounts($booking, $provider)
+            )['admin'], 2);
+            $servicemanEarning = round((float) BookingDetailsAmount::where('booking_repeat_id', $booking->id)->sum('serviceman_earning'), 2);
+            $servicemanUserId = DB::table('servicemen')->where('id', $booking->serviceman_id)->value('user_id');
+            $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
+
+            DB::transaction(function () use ($booking, $adminDue, $servicemanEarning, $admin_user_id, $servicemanUserId, $promotional_cost_by_admin) {
+                $adminAccount = Account::where('user_id', $admin_user_id)->lockForUpdate()->first();
+                $adminAccount->balance_pending -= (float) $booking->total_booking_amount;
+                $adminAccount->received_balance += $adminDue;
+                $adminAccount->total_expense += $promotional_cost_by_admin;
+                $adminAccount->save();
+
+                $pendingTransaction = Transaction::create([
+                    'ref_trx_id' => null,
+                    'booking_id' => 0,
+                    'booking_repeat_id' => $booking->id,
+                    'trx_type' => TRX_TYPE['pending_amount'],
+                    'debit' => (float) $booking->total_booking_amount,
+                    'credit' => 0,
+                    'balance' => $adminAccount->balance_pending,
+                    'from_user_id' => $admin_user_id,
+                    'to_user_id' => $servicemanUserId,
+                    'from_user_account' => ACCOUNT_STATES[0]['value'],
+                    'to_user_account' => null,
+                ]);
+
+                if ($adminDue > 0) {
+                    Transaction::create([
+                        'ref_trx_id' => $pendingTransaction->id,
+                        'booking_id' => 0,
+                        'booking_repeat_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['received_commission'],
+                        'debit' => 0,
+                        'credit' => $adminDue,
+                        'balance' => $adminAccount->received_balance,
+                        'from_user_id' => $servicemanUserId,
+                        'to_user_id' => $admin_user_id,
+                        'from_user_account' => null,
+                        'to_user_account' => ACCOUNT_STATES[1]['value'],
+                    ]);
+                }
+
+                if ($servicemanUserId && $servicemanEarning > 0) {
+                    $servicemanAccount = Account::firstOrCreate(['user_id' => $servicemanUserId]);
+                    $servicemanAccount = Account::where('user_id', $servicemanUserId)->lockForUpdate()->first();
+                    $servicemanAccount->account_receivable += $servicemanEarning;
+                    $servicemanAccount->save();
+                    Transaction::create([
+                        'ref_trx_id' => $pendingTransaction->id,
+                        'booking_id' => 0,
+                        'booking_repeat_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['receivable_amount'],
+                        'debit' => 0,
+                        'credit' => $servicemanEarning,
+                        'balance' => $servicemanAccount->account_receivable,
+                        'from_user_id' => $admin_user_id,
+                        'to_user_id' => $servicemanUserId,
+                        'from_user_account' => null,
+                        'to_user_account' => ACCOUNT_STATES[3]['value'],
+                    ]);
+                }
+            });
+            return;
+        }
 
         //user ids (from/to)
         $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
@@ -909,6 +1045,37 @@ if (!function_exists('completeBookingTransactionForCashAfterService')) {
 
         //total booking amount (without commission)
         $booking_amount_without_commission = providerBookingProviderReceivable($booking, $admin_commission);
+
+        $provider = Provider::find($booking['provider_id']);
+        if (providerIsManager($provider)) {
+            $adminChargeSplit = providerBookingChargeSplit($provider, providerBookingChargeAmounts($booking, $provider))['admin'];
+            $adminDue = max($admin_commission, 0) + (float) $adminChargeSplit;
+            $servicemanUserId = DB::table('servicemen')->where('id', $booking->serviceman_id)->value('user_id');
+            $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
+
+            DB::transaction(function () use ($booking, $adminDue, $admin_user_id, $servicemanUserId, $promotional_cost_by_admin) {
+                $account = Account::where('user_id', $admin_user_id)->lockForUpdate()->first();
+                $account->account_receivable += $adminDue;
+                $account->total_expense += $promotional_cost_by_admin;
+                $account->save();
+
+                if ($adminDue > 0) {
+                    Transaction::create([
+                        'ref_trx_id' => null,
+                        'booking_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['receivable_commission'],
+                        'debit' => 0,
+                        'credit' => $adminDue,
+                        'balance' => $account->account_receivable,
+                        'from_user_id' => $admin_user_id,
+                        'to_user_id' => $servicemanUserId,
+                        'from_user_account' => ACCOUNT_STATES[3]['value'],
+                        'to_user_account' => null,
+                    ]);
+                }
+            });
+            return;
+        }
 
         //user ids (from/to)
         $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
@@ -1100,6 +1267,39 @@ if (!function_exists('completeBookingRepeatTransactionForCashAfterService')) {
 
         //total booking amount (without commission)
         $booking_amount_without_commission = providerBookingProviderReceivable($booking, $admin_commission);
+
+        $provider = Provider::find($booking['provider_id']);
+        if (providerIsManager($provider)) {
+            $adminDue = round(max($admin_commission, 0) + (float) providerBookingChargeSplit(
+                $provider,
+                providerBookingChargeAmounts($booking, $provider)
+            )['admin'], 2);
+            $servicemanUserId = DB::table('servicemen')->where('id', $booking->serviceman_id)->value('user_id');
+            $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
+
+            DB::transaction(function () use ($booking, $adminDue, $admin_user_id, $servicemanUserId, $promotional_cost_by_admin) {
+                $adminAccount = Account::where('user_id', $admin_user_id)->lockForUpdate()->first();
+                $adminAccount->account_receivable += $adminDue;
+                $adminAccount->total_expense += $promotional_cost_by_admin;
+                $adminAccount->save();
+                if ($adminDue > 0) {
+                    Transaction::create([
+                        'ref_trx_id' => null,
+                        'booking_id' => 0,
+                        'booking_repeat_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['receivable_commission'],
+                        'debit' => 0,
+                        'credit' => $adminDue,
+                        'balance' => $adminAccount->account_receivable,
+                        'from_user_id' => $admin_user_id,
+                        'to_user_id' => $servicemanUserId,
+                        'from_user_account' => ACCOUNT_STATES[3]['value'],
+                        'to_user_account' => null,
+                    ]);
+                }
+            });
+            return;
+        }
 
         //user ids (from/to)
         $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
@@ -1718,6 +1918,95 @@ if (!function_exists('completeBookingTransactionForDigitalPaymentAndExtraService
 
         //total booking amount (without commission)
         $booking_amount_without_commission = providerBookingProviderReceivable($booking, $admin_commission);
+
+        if (providerIsManager($provider)) {
+            $adminChargeSplit = (float) providerBookingChargeSplit(
+                $provider,
+                providerBookingChargeAmounts($booking, $provider)
+            )['admin'];
+            $adminDueTotal = round(max($admin_commission, 0) + $adminChargeSplit, 2);
+            $servicemanEarningTotal = round((float) BookingDetailsAmount::where('booking_id', $booking->id)->sum('serviceman_earning'), 2);
+            $digitalPaidAmount = round(max((float) $booking->total_booking_amount - (float) $booking->additional_charge, 0), 2);
+            $totalBookingAmount = (float) $booking->total_booking_amount;
+            $digitalRatio = $totalBookingAmount > 0 ? min($digitalPaidAmount / $totalBookingAmount, 1) : 0;
+            $digitalAdminDue = round($adminDueTotal * $digitalRatio, 2);
+            $cashAdminDue = round($adminDueTotal - $digitalAdminDue, 2);
+            $digitalServicemanEarning = round($servicemanEarningTotal * $digitalRatio, 2);
+            $servicemanUserId = DB::table('servicemen')->where('id', $booking->serviceman_id)->value('user_id');
+            $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
+
+            DB::transaction(function () use ($booking, $admin_user_id, $servicemanUserId, $digitalPaidAmount, $digitalAdminDue, $cashAdminDue, $digitalServicemanEarning, $promotional_cost_by_admin) {
+                $adminAccount = Account::where('user_id', $admin_user_id)->lockForUpdate()->first();
+                $adminAccount->balance_pending -= $digitalPaidAmount;
+                $adminAccount->received_balance += $digitalAdminDue;
+                $adminAccount->account_receivable += $cashAdminDue;
+                $adminAccount->total_expense += $promotional_cost_by_admin;
+                $adminAccount->save();
+
+                $pendingTransaction = Transaction::create([
+                    'ref_trx_id' => null,
+                    'booking_id' => $booking->id,
+                    'trx_type' => TRX_TYPE['pending_amount'],
+                    'debit' => $digitalPaidAmount,
+                    'credit' => 0,
+                    'balance' => $adminAccount->balance_pending,
+                    'from_user_id' => $admin_user_id,
+                    'to_user_id' => $servicemanUserId,
+                    'from_user_account' => ACCOUNT_STATES[0]['value'],
+                    'to_user_account' => null,
+                ]);
+
+                if ($digitalAdminDue > 0) {
+                    Transaction::create([
+                        'ref_trx_id' => $pendingTransaction->id,
+                        'booking_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['received_commission'],
+                        'debit' => 0,
+                        'credit' => $digitalAdminDue,
+                        'balance' => $adminAccount->received_balance,
+                        'from_user_id' => $servicemanUserId,
+                        'to_user_id' => $admin_user_id,
+                        'from_user_account' => null,
+                        'to_user_account' => ACCOUNT_STATES[1]['value'],
+                    ]);
+                }
+
+                if ($cashAdminDue > 0) {
+                    Transaction::create([
+                        'ref_trx_id' => $pendingTransaction->id,
+                        'booking_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['receivable_commission'],
+                        'debit' => 0,
+                        'credit' => $cashAdminDue,
+                        'balance' => $adminAccount->account_receivable,
+                        'from_user_id' => $admin_user_id,
+                        'to_user_id' => $servicemanUserId,
+                        'from_user_account' => ACCOUNT_STATES[3]['value'],
+                        'to_user_account' => null,
+                    ]);
+                }
+
+                if ($servicemanUserId && $digitalServicemanEarning > 0) {
+                    $servicemanAccount = Account::firstOrCreate(['user_id' => $servicemanUserId]);
+                    $servicemanAccount = Account::where('user_id', $servicemanUserId)->lockForUpdate()->first();
+                    $servicemanAccount->account_receivable += $digitalServicemanEarning;
+                    $servicemanAccount->save();
+                    Transaction::create([
+                        'ref_trx_id' => $pendingTransaction->id,
+                        'booking_id' => $booking->id,
+                        'trx_type' => TRX_TYPE['receivable_amount'],
+                        'debit' => 0,
+                        'credit' => $digitalServicemanEarning,
+                        'balance' => $servicemanAccount->account_receivable,
+                        'from_user_id' => $admin_user_id,
+                        'to_user_id' => $servicemanUserId,
+                        'from_user_account' => null,
+                        'to_user_account' => ACCOUNT_STATES[3]['value'],
+                    ]);
+                }
+            });
+            return;
+        }
 
         //user ids (from/to)
         $admin_user_id = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;

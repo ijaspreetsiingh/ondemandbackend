@@ -48,6 +48,9 @@ class PendingCollectionController extends Controller
         $threshold = PendingCollectionService::overdueDaysThreshold();
 
         $snapshot = PendingCollectionService::servicemanSnapshot($serviceman->provider_id, $serviceman->id);
+        $digitalPayoutDue = providerIsManager($provider)
+            ? (float) DB::table('accounts')->where('user_id', $serviceman->user_id)->value('account_receivable')
+            : 0.0;
 
         $completedCashBookings = DB::table('bookings')
             ->where('provider_id', $serviceman->provider_id)
@@ -68,6 +71,9 @@ class PendingCollectionController extends Controller
             ->get(['id', 'amount', 'note', 'created_at']);
 
         return response()->json(response_formatter(DEFAULT_200, [
+            'manager_mode' => providerIsManager($provider),
+            'collection_recipient' => providerIsManager($provider) ? 'admin' : 'provider',
+            'digital_payout_due' => round($digitalPayoutDue, 2),
             'total_earning' => (float) $snapshot['earning'],
             'total_due' => (float) $snapshot['due'],
             'total_admin_due' => (float) ($snapshot['admin_due'] ?? 0),
@@ -140,6 +146,8 @@ class PendingCollectionController extends Controller
             $dueAt = $row->created_at ? Carbon::parse($row->created_at)->addDays($threshold) : null;
 
             $marked[] = [
+                'manager_mode' => providerIsManager($provider),
+                'collection_recipient' => providerIsManager($provider) ? 'admin' : 'provider',
                 'booking_id' => $row->id,
                 'readable_id' => $row->readable_id,
                 'service_name' => $row->sub_category_name ?? $row->category_name,
@@ -257,6 +265,8 @@ class PendingCollectionController extends Controller
         }
 
         return response()->json(response_formatter(DEFAULT_200, [
+            'manager_mode' => providerIsManager($provider),
+            'collection_recipient' => providerIsManager($provider) ? 'admin' : 'provider',
             'booking' => [
                 'id' => $row->id,
                 'readable_id' => $row->readable_id,

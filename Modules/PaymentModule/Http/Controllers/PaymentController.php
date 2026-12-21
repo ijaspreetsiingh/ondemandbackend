@@ -343,6 +343,15 @@ class PaymentController extends Controller
             ]), 400);
         }
 
+        if ((int) $request->input('is_partial', 0) === 1 && providerIsManager(
+            \Modules\ProviderManagement\Entities\Provider::find($checkoutProviderId)
+        )) {
+            if ($safeCallback = paymentRedirectUrl($request['callback'] ?? null)) return redirect($safeCallback . '?flag=fail');
+            return response()->json(response_formatter(DEFAULT_400, null, [
+                'is_partial' => [translate('Partial payment is not available for manager-mode bookings')],
+            ]), 400);
+        }
+
         //service address create (if no saved address)
         $service_address = $request->filled('service_address')
             ? json_decode(base64_decode((string) $request['service_address'], true))

@@ -102,6 +102,47 @@
                 These are separate balances. Collection history shows the actual receipt date and amount. The booking table shows completed cash-after-service bookings assigned to a Service Man. Receipts are displayed against the oldest outstanding bookings. For this report, the Admin share is reduced first, then the Provider share. Receipt records store only a total amount, not a booking ID or share split. Both balance cards show all-time balances. Date filters affect the booking and receipt history rows only.
             </div>
 
+            @if($isManager)
+                <div class="card mb-4">
+                    <div class="card-body">
+                        <h5 class="mb-2">{{translate('Manager monthly salary')}}</h5>
+                        <p class="text-muted">{{translate('Configured salary')}}: {{with_currency_symbol($provider->manager_monthly_salary ?? 0)}}. {{translate('Transfer salary outside the panel, then record the payment here. Each month can only be recorded once.')}}</p>
+                        @if((float) ($provider->manager_monthly_salary ?? 0) > 0)
+                            <form action="{{route('admin.provider.pending_collection.manager.salary')}}" method="POST" class="row g-2 align-items-end">
+                                @csrf
+                                <input type="hidden" name="provider_id" value="{{$provider->id}}">
+                                <div class="col-md-3">
+                                    <label class="form-label">{{translate('Salary month')}}</label>
+                                    <input type="month" name="salary_month" class="form-control" value="{{now()->format('Y-m')}}" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">{{translate('Transfer reference / note')}}</label>
+                                    <input type="text" name="note" class="form-control" maxlength="255">
+                                </div>
+                                <div class="col-md-3">
+                                    @can('provider_update')
+                                        <button type="submit" class="btn btn--primary w-100">{{translate('Record salary paid')}}</button>
+                                    @endcan
+                                </div>
+                            </form>
+                        @endif
+                        <div class="table-responsive mt-3">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead><tr><th>{{translate('Salary month')}}</th><th>{{translate('Amount')}}</th><th>{{translate('Transfer reference / note')}}</th><th>{{translate('Recorded at')}}</th></tr></thead>
+                                <tbody>
+                                @forelse($salaryPayments as $salaryPayment)
+                                    <tr><td>{{\Carbon\Carbon::parse($salaryPayment->salary_month)->format('F Y')}}</td><td>{{with_currency_symbol($salaryPayment->amount)}}</td><td>{{$salaryPayment->reference_note ?: '—'}}</td><td>{{\Carbon\Carbon::parse($salaryPayment->created_at)->format('d M, Y h:i A')}}</td></tr>
+                                @empty
+                                    <tr><td colspan="4" class="text-muted">{{translate('No salary payments recorded yet')}}</td></tr>
+                                @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            @endif
+
+            @if(!$isManager)
             <div class="card mb-4">
                 <div class="card-body p-30">
                     <h5 class="mb-3">{{translate('Collect_Pending_Amount')}}</h5>
@@ -133,10 +174,11 @@
                     </form>
                 </div>
             </div>
+            @endif
 
             <div class="card mb-4">
                 <div class="card-body">
-                    <h5 class="mb-3">{{translate('Service_Men_Pending_Details')}}</h5>
+                    <h5 class="mb-3">{{$isManager ? translate('Admin collection due directly from servicemen') : translate('Service_Men_Pending_Details')}}</h5>
                     <div class="table-responsive">
                         <table class="table align-middle">
                             <thead>
@@ -151,6 +193,10 @@
                                 <th>{{translate('Pending_Amount')}}</th>
                                 <th>{{translate('Reviews')}}</th>
                                 <th>{{translate('Status')}}</th>
+                                @if($isManager)
+                                    <th>{{translate('Collect admin share')}}</th>
+                                    <th>{{translate('Pay digital serviceman share')}}</th>
+                                @endif
                             </tr>
                             </thead>
                             <tbody>
@@ -193,10 +239,39 @@
                                             <span class="badge bg-warning text-dark">{{translate('Pending')}}</span>
                                         @endif
                                     </td>
+                                    @if($isManager)
+                                        <td>
+                                            @if($serviceman['pending_amount'] > 0)
+                                                <form action="{{route('admin.provider.pending_collection.collect')}}" method="POST" class="d-flex gap-1">
+                                                    @csrf
+                                                    <input type="hidden" name="provider_id" value="{{$provider->id}}">
+                                                    <input type="hidden" name="serviceman_id" value="{{$serviceman['serviceman_id']}}">
+                                                    <input type="number" class="form-control form-control-sm" name="amount" min="0.01" step="0.01" max="{{$serviceman['pending_amount']}}" value="{{$serviceman['pending_amount']}}" required>
+                                                    <button type="submit" class="btn btn-sm btn--primary">{{translate('Collect')}}</button>
+                                                </form>
+                                            @else
+                                                <span class="text-muted">—</span>
+                                            @endif
+                                        </td>
+                                        <td>
+                                            @if(($serviceman['admin_payout_due'] ?? 0) > 0)
+                                                <form action="{{route('admin.provider.pending_collection.serviceman.payout')}}" method="POST" class="d-flex gap-1">
+                                                    @csrf
+                                                    <input type="hidden" name="provider_id" value="{{$provider->id}}">
+                                                    <input type="hidden" name="serviceman_id" value="{{$serviceman['serviceman_id']}}">
+                                                    <input type="number" class="form-control form-control-sm" name="amount" min="0.01" step="0.01" max="{{$serviceman['admin_payout_due']}}" value="{{$serviceman['admin_payout_due']}}" required>
+                                                    <input type="text" class="form-control form-control-sm" name="note" maxlength="255" placeholder="{{translate('Transfer reference')}}">
+                                                    <button type="submit" class="btn btn-sm btn--secondary">{{translate('Mark paid')}}</button>
+                                                </form>
+                                            @else
+                                                <span class="text-muted">—</span>
+                                            @endif
+                                        </td>
+                                    @endif
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="10" class="text-center py-5 text-muted">
+                                    <td colspan="{{$isManager ? 12 : 10}}" class="text-center py-5 text-muted">
                                         {{translate('No_service_man_found')}}
                                     </td>
                                 </tr>
@@ -209,7 +284,7 @@
 
             <div class="row g-4 mb-4">
                 <div class="col-xl-6"><div class="card h-100"><div class="card-body">
-                    <h5 class="mb-3">{{translate('Admin received from Provider')}}</h5>
+                    <h5 class="mb-3">{{$isManager ? translate('Admin received directly from servicemen') : translate('Admin received from Provider')}}</h5>
                     <div class="table-responsive"><table class="table align-middle">
                         <thead><tr><th>{{translate('Date')}}</th><th>{{translate('Amount')}}</th><th>{{translate('Transaction_ID')}}</th></tr></thead>
                         <tbody>
@@ -223,7 +298,7 @@
                     </table></div>
                 </div></div></div>
                 <div class="col-xl-6"><div class="card h-100"><div class="card-body">
-                    <h5 class="mb-3">{{translate('Provider received from Service Man')}}</h5>
+                    <h5 class="mb-3">{{$isManager ? translate('Direct admin collections from servicemen') : translate('Provider received from Service Man')}}</h5>
                     <div class="table-responsive"><table class="table align-middle">
                         <thead><tr><th>{{translate('Service_Man')}}</th><th>{{translate('Date')}}</th><th>{{translate('Amount')}}</th><th>{{translate('Note')}}</th></tr></thead>
                         <tbody>

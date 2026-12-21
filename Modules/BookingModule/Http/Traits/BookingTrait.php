@@ -1990,7 +1990,16 @@ trait BookingTrait
         $providerCommission = 0;
         $servicemanEarning = 0;
 
-        if ((int) ($provider->independent_mode ?? 0) === 1) {
+        if (providerIsManager($provider)) {
+            // Manager mode has exactly two booking shares: admin and assigned
+            // serviceman. Manager/provider commission is always zero.
+            $adminPercent = (float) ($provider->admin_commission_percent ?? 0);
+            $servicemanPercent = (float) ($provider->serviceman_commission_percent ?? (100 - $adminPercent));
+            $adminCommission = ($providerReceivableTotalAmount * $adminPercent) / 100;
+            $providerCommission = 0;
+            $platformFee = 0;
+            $servicemanEarning = ($providerReceivableTotalAmount * $servicemanPercent) / 100;
+        } elseif ((int) ($provider->independent_mode ?? 0) === 1) {
             // Independent Mode: admin X%, provider Y%, remainder = serviceman.
             // Platform fee ka routing ab "Extra Charge Distribution" dropdown
             // ke hisab se hota hai (default 'admin' = purana behaviour).

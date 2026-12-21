@@ -42,6 +42,9 @@ class WithdrawController extends Controller
      */
     public function index(Request $request)
     {
+        if (providerIsManager($request->user()->provider)) {
+            return response()->json(['success' => false, 'message' => 'Manager accounts do not have provider withdrawals.'], 403);
+        }
         $validator = Validator::make($request->all(), [
             'limit' => 'required|numeric|min:1|max:200',
             'offset' => 'required|numeric|min:1|max:100000',
@@ -72,6 +75,9 @@ class WithdrawController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        if (providerIsManager($request->user()->provider)) {
+            return response()->json(['success' => false, 'message' => 'Manager accounts do not have provider withdrawals.'], 403);
+        }
         $validator = Validator::make($request->all(), [
             'amount' => 'required|numeric|min:1',
             'note' => 'max:255',

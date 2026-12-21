@@ -86,6 +86,8 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.', 'namespace' => 'Web\Admin',
             Route::get('/', [PendingCollectionController::class, 'index'])->name('index');
             Route::get('/{id}', [PendingCollectionController::class, 'show'])->name('show');
             Route::post('/collect', [PendingCollectionController::class, 'collectCash'])->name('collect');
+            Route::post('/serviceman/payout', [PendingCollectionController::class, 'payServiceman'])->name('serviceman.payout');
+            Route::post('/manager-salary', [PendingCollectionController::class, 'payManagerSalary'])->name('manager.salary');
         });
     });
 });

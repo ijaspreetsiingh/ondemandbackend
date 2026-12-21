@@ -548,6 +548,16 @@
 
                             <div class="row g-3 mb-3">
                                 <div class="col-md-6">
+                                    <label class="mb-2 text-dark">{{translate('Operating Model')}}</label>
+                                    <p class="fz-12 mb-10">{{translate('Provider keeps the existing commission flow. Manager receives no booking commission; booking shares go to admin and the assigned serviceman.')}}</p>
+                                    <select class="form-control" id="operating_mode" name="operating_mode" required>
+                                        <option value="provider" @selected(old('operating_mode', $provider->operating_mode ?? 'provider') === 'provider')>{{translate('Provider')}}</option>
+                                        <option value="manager" @selected(old('operating_mode', $provider->operating_mode ?? 'provider') === 'manager')>{{translate('Manager (salary based)')}}</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="row g-3 mb-3" id="provider-independent-toggle">
+                                <div class="col-md-6">
                                     <label class="mb-2 text-dark">{{translate('Allow Independent Commission')}}</label>
                                         <p class="fz-12 mb-10">{{translate('ON = set Admin %, Provider %, payment fee, tax, customer booking fee and allowed payment gateways below for this provider. OFF = nothing changes, existing flow keeps working.')}}</p>
                                     <div class="border p-12 rounded d-flex justify-content-between bg-white">
@@ -565,6 +575,17 @@
                             </div>
 
                             <div id="independent-commission-fields" class="row g-3" style="{{ old('independent_mode', $provider->independent_mode ?? 0) ? '' : 'display:none;' }}">
+                                <div class="col-md-6 manager-share-field">
+                                    <label class="mb-2 text-dark">{{translate('Manager Monthly Salary')}}</label>
+                                    <p class="fz-12 mb-10">{{translate('Fixed monthly salary paid separately by admin; it is not deducted from a booking share.')}}</p>
+                                    <div class="form-floating form-floating__icon">
+                                        <input type="number" class="form-control" name="manager_monthly_salary"
+                                               id="manager_monthly_salary" min="0" step="0.01"
+                                               value="{{ old('manager_monthly_salary', $provider->manager_monthly_salary ?? 0) }}">
+                                        <label>{{translate('Monthly Salary')}}</label>
+                                        <span class="material-icons">payments</span>
+                                    </div>
+                                </div>
                                 <div class="col-md-6">
                                     <label class="mb-2 text-dark">{{translate('Admin / System Commission (%)')}}</label>
                                     <p class="fz-12 mb-10">{{translate('Example: 2 = admin receives 2% from every booking payment of this provider.')}}</p>
@@ -577,7 +598,18 @@
                                         <span class="material-icons">percent</span>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-md-6 manager-share-field">
+                                    <label class="mb-2 text-dark">{{translate('Serviceman Share (%)')}}</label>
+                                    <p class="fz-12 mb-10">{{translate('Manager mode requires admin and serviceman shares to total 100%.')}}</p>
+                                    <div class="form-floating form-floating__icon">
+                                        <input type="number" class="form-control" name="serviceman_commission_percent"
+                                               id="serviceman_commission_percent" min="0" max="100" step="0.01"
+                                               value="{{ old('serviceman_commission_percent', $provider->serviceman_commission_percent ?? 0) }}">
+                                        <label>{{translate('Serviceman Share (%)')}} *</label>
+                                        <span class="material-icons">percent</span>
+                                    </div>
+                                </div>
+                                <div class="col-md-6 provider-only-fee">
                                     <label class="mb-2 text-dark">{{translate('Provider Commission (%)')}}</label>
                                     <p class="fz-12 mb-10">{{translate('Example: 8 = provider receives 8% from every booking payment. Rest goes to his servicemen.')}}</p>
                                     <div class="form-floating form-floating__icon">
@@ -589,7 +621,7 @@
                                         <span class="material-icons">percent</span>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-md-6 provider-only-fee">
                                     <label class="mb-2 text-dark">{{translate('Payment Fee Amount')}}</label>
                                     <p class="fz-12 mb-10">{{translate('Flat fee deducted from this provider payment on every booking. Customer price does not change.')}}</p>
                                     <div class="form-floating form-floating__icon">
@@ -601,7 +633,7 @@
                                         <span class="material-icons">payments</span>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-md-6 provider-only-fee">
                                     <label class="mb-2 text-dark">{{translate('Payment Fee Label (text)')}}</label>
                                     <p class="fz-12 mb-10">{{translate('Text shown for the fee, e.g. Platform Fee / Convenience Fee.')}}</p>
                                     <div class="form-floating form-floating__icon">
@@ -613,7 +645,7 @@
                                         <span class="material-icons">label</span>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-md-6 provider-only-fee">
                                     <label class="mb-2 text-dark">{{translate('Tax (%) for this provider')}}</label>
                                     <p class="fz-12 mb-10">{{translate('Tax applied on this provider services at checkout. Leave empty = each service own tax is used.')}}</p>
                                     <div class="form-floating form-floating__icon">
@@ -625,7 +657,7 @@
                                         <span class="material-icons">percent</span>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-md-6 provider-only-fee">
                                     <label class="mb-2 text-dark">{{translate('Customer Booking Fee')}}</label>
                                     <p class="fz-12 mb-10">{{translate('Flat booking fee charged to the customer for this provider. Separate fees OFF = global booking fee applies. ON = this value applies, 0 = no fee.')}}</p>
                                     <div class="form-floating form-floating__icon">
@@ -637,7 +669,7 @@
                                         <span class="material-icons">receipt_long</span>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-md-6 provider-only-fee">
                                     <label class="mb-2 text-dark">{{translate('Use separate fees for this provider')}}</label>
                                     <p class="fz-12 mb-10">{{translate('ON = only this provider fee + label apply to its bookings (global fees ignored). OFF = global business settings fees apply.')}}</p>
                                     <div class="border p-12 rounded d-flex justify-content-between bg-white">
@@ -652,7 +684,7 @@
                                         </label>
                                     </div>
                                 </div>
-                                <div class="col-md-6" id="custom-fees-label-field"
+                                <div class="col-md-6 provider-only-fee" id="custom-fees-label-field"
                                      style="{{ old('custom_fees_enabled', $provider->custom_fees_enabled ?? 0) ? '' : 'display:none;' }}">
                                     <label class="mb-2 text-dark">{{translate('Booking Fee Label (customer visible)')}}</label>
                                     <p class="fz-12 mb-10">{{translate('Text shown to customer for this booking fee, e.g. Booking Fee / Service Charge. Empty = global label.')}}</p>
@@ -665,7 +697,7 @@
                                         <span class="material-icons">label</span>
                                     </div>
                                 </div>
-                                <div class="col-md-12">
+                                <div class="col-md-12 provider-only-fee">
                                     <label class="mb-2 text-dark">{{translate('Allowed Payment Gateways')}}</label>
                                     <p class="fz-12 mb-10">{{translate('Customer checkout par sirf ticked payment options dikhenge aur chalenge. None ticked = all options allowed.')}}</p>
                                     @php
@@ -725,14 +757,26 @@
                     <style>
                         #independent-commission-fields { display: none !important; }
                         body:has(#independent_mode:checked) #independent-commission-fields { display: flex !important; }
+                        .manager-share-field { display: none; }
+                        body.manager-operating-mode #independent-commission-fields { display: flex !important; }
+                        body.manager-operating-mode #provider-independent-toggle,
+                        body.manager-operating-mode .provider-share-field,
+                        body.manager-operating-mode .provider-only-fee { display: none !important; }
+                        body.manager-operating-mode .manager-share-field { display: block !important; }
                     </style>
                     <script>
                         (function () {
+                            function syncOperatingMode() {
+                                var mode = document.getElementById('operating_mode');
+                                document.body.classList.toggle('manager-operating-mode', !!mode && mode.value === 'manager');
+                                syncIndependentFields();
+                            }
                             function syncIndependentFields() {
                                 var box = document.getElementById('independent_mode');
                                 var fields = document.getElementById('independent-commission-fields');
                                 if (!box || !fields) return;
-                                fields.style.setProperty('display', box.checked ? 'flex' : 'none', 'important');
+                                var manager = document.getElementById('operating_mode')?.value === 'manager';
+                                fields.style.setProperty('display', manager || box.checked ? 'flex' : 'none', 'important');
                             }
                             function syncCustomFees() {
                                 var box = document.getElementById('custom_fees_enabled');
@@ -743,21 +787,25 @@
                             document.addEventListener('change', function (e) {
                                 var id = e.target ? e.target.id : '';
                                 if (id === 'independent_mode') syncIndependentFields();
+                                if (id === 'operating_mode') syncOperatingMode();
                                 if (id === 'custom_fees_enabled') syncCustomFees();
                             }, true);
                             document.addEventListener('click', function (e) {
                                 var t = e.target;
                                 var id = t ? t.id : '';
                                 if (id === 'independent_mode') syncIndependentFields();
+                                if (id === 'operating_mode') syncOperatingMode();
                                 if (id === 'custom_fees_enabled') syncCustomFees();
                             }, true);
                             if (document.readyState === 'loading') {
                                 document.addEventListener('DOMContentLoaded', function () {
                                     syncIndependentFields();
+                                    syncOperatingMode();
                                     syncCustomFees();
                                 });
                             }
                             syncIndependentFields();
+                            syncOperatingMode();
                             syncCustomFees();
                         })();
                     </script>

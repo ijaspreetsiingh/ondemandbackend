@@ -1278,9 +1278,12 @@ class ProviderController extends Controller
 
             'zone_id' => 'required|uuid',
 
+            'operating_mode' => 'required|in:provider,manager',
             'independent_mode' => 'nullable|in:0,1',
             'admin_commission_percent' => 'nullable|numeric|min:0|max:100',
             'provider_commission_percent' => 'nullable|numeric|min:0|max:100',
+            'serviceman_commission_percent' => 'nullable|numeric|min:0|max:100',
+            'manager_monthly_salary' => 'nullable|numeric|min:0',
             'platform_fee_amount' => 'nullable|numeric|min:0',
             'platform_fee_label' => 'nullable|string|max:191',
             'tax_percent' => 'nullable|numeric|min:0|max:100',
@@ -1299,6 +1302,30 @@ class ProviderController extends Controller
             'sub_category_ids' => 'nullable|array',
             'sub_category_ids.*' => 'exists:categories,id',
         ])->validate();
+
+        if ($request->input('operating_mode') === 'manager'
+            && abs((float) $request->input('admin_commission_percent', 0)
+                + (float) $request->input('serviceman_commission_percent', 0) - 100) > 0.01) {
+            Toastr::error(translate('Manager mode admin and serviceman shares must total 100 percent'));
+            return back()->withInput();
+        }
+
+        if (($provider->operating_mode ?? 'provider') !== $request->input('operating_mode')) {
+            $account = $provider->owner?->account;
+            $legacyProviderBalance = (float) ($account?->account_payable ?? 0) + (float) ($account?->account_receivable ?? 0);
+            $legacyServicemanDue = array_sum(array_column(
+                PendingCollectionService::servicemanPendingList($provider->id, null, null, '', 200, 1, 'all')['data'],
+                'pending_amount'
+            )) + (float) DB::table('accounts')
+                ->join('servicemen', 'servicemen.user_id', '=', 'accounts.user_id')
+                ->where('servicemen.provider_id', $provider->id)
+                ->sum('accounts.account_receivable');
+
+            if ($legacyProviderBalance > 0.009 || $legacyServicemanDue > 0.009) {
+                Toastr::error(translate('Settle all existing provider and serviceman balances before changing the operating model'));
+                return back()->withInput();
+            }
+        }
 
         // Provider ko kam se kam ek category deni hi padegi (warna booking hi nahi aayegi)
         if (empty($this->normalizeUuidList($request->input('complete_main_category_ids')))
@@ -1355,20 +1382,31 @@ class ProviderController extends Controller
         $provider->contact_person_name = $request->contact_person_name;
         $provider->contact_person_phone = $request->contact_person_phone;
         $provider->contact_person_email = $request->contact_person_email;
-        $provider->subscription_required = $request->has('subscription_required') ? 0 : 1;
-        $provider->independent_mode = $request->has('independent_mode') ? 1 : 0;
+        $provider->operating_mode = $request->input('operating_mode');
+        $provider->subscription_required = $provider->operating_mode === 'manager'
+            ? 0 : ($request->has('subscription_required') ? 0 : 1);
+        $provider->independent_mode = $provider->operating_mode === 'manager' || $request->has('independent_mode') ? 1 : 0;
         $provider->admin_commission_percent = (float) $request->input('admin_commission_percent', 0);
-        $provider->provider_commission_percent = (float) $request->input('provider_commission_percent', 0);
-        $provider->platform_fee_amount = (float) $request->input('platform_fee_amount', 0);
-        $provider->platform_fee_label = $request->input('platform_fee_label');
-        $provider->tax_percent = $request->filled('tax_percent') ? (float) $request->input('tax_percent') : null;
-        $provider->booking_fee = (float) $request->input('booking_fee', 0);
-        $provider->custom_fees_enabled = $request->has('custom_fees_enabled') ? 1 : 0;
-        $provider->booking_fee_label = $request->filled('booking_fee_label') ? $request->input('booking_fee_label') : null;
-        $provider->extra_charge_owners = $this->normalizeExtraChargeOwners($request, $provider);
+        $provider->serviceman_commission_percent = $provider->operating_mode === 'manager'
+            ? (float) $request->input('serviceman_commission_percent', 0) : 0;
+        $provider->manager_monthly_salary = $provider->operating_mode === 'manager'
+            ? (float) $request->input('manager_monthly_salary', 0) : 0;
+        $provider->provider_commission_percent = $provider->operating_mode === 'manager'
+            ? 0 : (float) $request->input('provider_commission_percent', 0);
+        $provider->platform_fee_amount = $provider->operating_mode === 'manager' ? 0 : (float) $request->input('platform_fee_amount', 0);
+        $provider->platform_fee_label = $provider->operating_mode === 'manager' ? null : $request->input('platform_fee_label');
+        $provider->tax_percent = $provider->operating_mode === 'manager' ? null : ($request->filled('tax_percent') ? (float) $request->input('tax_percent') : null);
+        $provider->booking_fee = $provider->operating_mode === 'manager' ? 0 : (float) $request->input('booking_fee', 0);
+        $provider->custom_fees_enabled = $provider->operating_mode === 'manager' ? 0 : ($request->has('custom_fees_enabled') ? 1 : 0);
+        $provider->booking_fee_label = $provider->operating_mode === 'manager' ? null : ($request->filled('booking_fee_label') ? $request->input('booking_fee_label') : null);
+        $provider->extra_charge_owners = $provider->operating_mode === 'manager'
+            ? ['extra_fee' => 'admin', 'tax' => 'admin', 'platform_fee' => 'admin']
+            : $this->normalizeExtraChargeOwners($request, $provider);
         $provider->calling_enabled = $request->has('calling_enabled') ? 1 : 0;
         $provider->admin_otp_verified = $request->boolean('admin_otp_verified');
-        $provider->allowed_payment_methods = json_encode(array_values(array_filter((array) $request->input('allowed_payment_methods', []))));
+        $provider->allowed_payment_methods = $provider->operating_mode === 'manager'
+            ? json_encode([])
+            : json_encode(array_values(array_filter((array) $request->input('allowed_payment_methods', []))));
         // Step 6: Service Permission (checkbox present = on, missing = off)
         $provider->allow_service_create = $request->has('allow_service_create') ? 1 : 0;
         $provider->allow_service_edit = $request->has('allow_service_edit') ? 1 : 0;

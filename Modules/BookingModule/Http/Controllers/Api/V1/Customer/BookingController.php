@@ -143,6 +143,14 @@ class BookingController extends Controller
             ]), 400);
         }
 
+        if ((int) $request->input('is_partial', 0) === 1 && providerIsManager(
+            \Modules\ProviderManagement\Entities\Provider::find($checkoutProviderId)
+        )) {
+            return response()->json(response_formatter(DEFAULT_400, null, [
+                'is_partial' => [translate('Partial payment is not available for manager-mode bookings')],
+            ]), 400);
+        }
+
         if (is_null($request['service_address_id'])) {
             $request['service_address_id'] = $this->add_address(json_decode($request['service_address']), null, !$this->isCustomerLoggedIn, $request->service_location);
         }

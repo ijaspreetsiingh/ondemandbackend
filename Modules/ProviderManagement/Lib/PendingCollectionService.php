@@ -164,12 +164,15 @@ class PendingCollectionService
         }
 
         $providerUserId = DB::table('providers')->where('id', $providerId)->value('user_id');
-        $collected = $providerUserId
-            ? (float) DB::table('transactions')
-                ->where('from_user_id', $providerUserId)
-                ->where('trx_type', 'paid_commission')
-                ->sum('debit')
-            : 0.0;
+        $provider = DB::table('providers')->where('id', $providerId)->first();
+        $collected = $provider && providerIsManager($provider)
+            ? (float) DB::table('serviceman_cash_collections')->where('provider_id', $providerId)->sum('amount')
+            : ($providerUserId
+                ? (float) DB::table('transactions')
+                    ->where('from_user_id', $providerUserId)
+                    ->where('trx_type', 'paid_commission')
+                    ->sum('debit')
+                : 0.0);
 
         return [
             'accrued' => round($accrued, 2),

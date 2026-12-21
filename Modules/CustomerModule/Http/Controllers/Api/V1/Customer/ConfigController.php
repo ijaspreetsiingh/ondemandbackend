@@ -332,6 +332,7 @@ class ConfigController extends Controller
 
         return response()->json(response_formatter(DEFAULT_200, [
             'provider_id' => $provider?->id,
+            'manager_mode' => providerIsManager($provider),
             'independent_mode' => providerIsIndependent($provider) ? 1 : 0,
             'payment_gateways' => $payment_gateways,
             'cash_after_service' => $cashAfterService,

@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Modules\ProviderManagement\Entities\Provider;
 use Modules\ProviderManagement\Lib\PendingCollectionService;
+use Modules\TransactionModule\Entities\Account;
+use Modules\TransactionModule\Entities\Transaction;
 use Modules\UserManagement\Entities\User;
 use \Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 
@@ -57,22 +59,36 @@ class PendingCollectionController extends Controller
                 });
             })
             ->when(!$showAll, function ($query) {
-                $query->whereHas('owner.account', fn($q) => $q->where('account_payable', '>', 0));
+                $query->where(function ($q) {
+                    $q->whereHas('owner.account', fn($account) => $account->where('account_payable', '>', 0))
+                        ->orWhere('operating_mode', 'manager');
+                });
             })
             ->orderByDesc('created_at')
             ->paginate(pagination_limit())
             ->appends(['search' => $search, 'filter' => $request->get('filter')]);
 
         $stats = $this->providerStats($providers->pluck('id')->all());
+        $managerPending = [];
+        foreach ($providers as $provider) {
+            if (!providerIsManager($provider)) continue;
+            $rows = PendingCollectionService::servicemanPendingList($provider->id, null, null, '', 200, 1, 'all')['data'];
+            $managerPending[$provider->id] = round(array_sum(array_column($rows, 'pending_amount')), 2);
+        }
         $threshold = PendingCollectionService::overdueDaysThreshold();
 
         $totalPending = (float) $this->user
             ->where('user_type', PROVIDER_USER_TYPES[0])
             ->join('accounts', 'accounts.user_id', '=', 'users.id')
             ->sum('accounts.account_payable');
+        $allManagerIds = $this->provider->where('operating_mode', 'manager')->pluck('id');
+        foreach ($allManagerIds as $managerId) {
+            $rows = PendingCollectionService::servicemanPendingList($managerId, null, null, '', 200, 1, 'all')['data'];
+            $totalPending += array_sum(array_column($rows, 'pending_amount'));
+        }
 
         return view('providermanagement::admin.pending-collection.index',
-            compact('providers', 'stats', 'search', 'threshold', 'showAll', 'totalPending'));
+            compact('providers', 'stats', 'managerPending', 'search', 'threshold', 'showAll', 'totalPending'));
     }
 
     /**
@@ -87,6 +103,7 @@ class PendingCollectionController extends Controller
             Toastr::error(translate(DEFAULT_404['message']));
             return back();
         }
+        $isManager = providerIsManager($provider);
 
         [$from, $to] = $this->dateRange($request);
 
@@ -94,9 +111,24 @@ class PendingCollectionController extends Controller
         $servicemen = PendingCollectionService::servicemanPendingList(
             $provider->id, null, null, '', 200, 1, 'all'
         )['data'];
+        $servicemanPayouts = DB::table('accounts as a')
+            ->join('servicemen as s', 's.user_id', '=', 'a.user_id')
+            ->where('s.provider_id', $provider->id)
+            ->pluck('a.account_receivable', 's.id');
+        foreach ($servicemen as &$servicemanRow) {
+            $servicemanRow['admin_payout_due'] = $isManager
+                ? round((float) ($servicemanPayouts[$servicemanRow['serviceman_id']] ?? 0), 2)
+                : 0.0;
+        }
+        unset($servicemanRow);
 
-        $pendingAmount = (float) ($provider->owner?->account?->account_payable ?? 0);
-        $pendingSince = PendingCollectionService::providerPendingSince($provider->id);
+        $pendingAmount = $isManager
+            ? round(array_sum(array_column($servicemen, 'pending_amount')), 2)
+            : (float) ($provider->owner?->account?->account_payable ?? 0);
+        $pendingSince = $isManager
+            ? collect($servicemen)->filter(fn($row) => (float) ($row['pending_amount'] ?? 0) > 0 && !empty($row['oldest_pending_at']))
+                ->pluck('oldest_pending_at')->map(fn($date) => Carbon::parse($date))->sort()->first()
+            : PendingCollectionService::providerPendingSince($provider->id);
         $overdueDays = $pendingSince ? (int) $pendingSince->diffInDays(Carbon::now()) : 0;
         $threshold = PendingCollectionService::overdueDaysThreshold();
 
@@ -174,6 +206,10 @@ class PendingCollectionController extends Controller
             ->orderByDesc('c.created_at')->limit(100)
             ->select('c.id', 'c.amount', 'c.note', 'c.created_at', 'u.first_name', 'u.last_name')
             ->get();
+
+        $salaryPayments = $isManager
+            ? DB::table('manager_salary_payments')->where('provider_id', $provider->id)->orderByDesc('salary_month')->get()
+            : collect();
 
         $bookingLedgers = DB::table('bookings as b')
             ->join('booking_details_amounts as a', 'a.booking_id', '=', 'b.id')
@@ -294,7 +330,153 @@ class PendingCollectionController extends Controller
             'providerPayments',
             'servicemanCollections',
             'bookingLedgers',
+            'salaryPayments',
         ));
+    }
+
+    /** Admin records a bank/manual payout for digital-booking serviceman earnings. */
+    public function payServiceman(Request $request): RedirectResponse
+    {
+        $this->authorize('provider_update');
+        $validator = Validator::make($request->all(), [
+            'provider_id' => 'required|exists:providers,id',
+            'serviceman_id' => 'required|exists:servicemen,id',
+            'amount' => 'required|numeric|min:0.01',
+            'note' => 'nullable|string|max:255',
+        ]);
+        if ($validator->fails()) {
+            Toastr::error(translate('Amount is required and must be greater than 0'));
+            return back();
+        }
+
+        $provider = $this->provider->find($request['provider_id']);
+        if (!$provider || !providerIsManager($provider)) {
+            Toastr::error(translate('Serviceman payout is available only for manager accounts'));
+            return back();
+        }
+        $serviceman = DB::table('servicemen as s')->join('users as u', 'u.id', '=', 's.user_id')
+            ->where('s.id', $request['serviceman_id'])->where('s.provider_id', $provider->id)
+            ->select('s.id', 's.user_id')->first();
+        if (!$serviceman) {
+            Toastr::error(translate(DEFAULT_404['message']));
+            return back();
+        }
+
+        try {
+            DB::transaction(function () use ($request, $provider, $serviceman) {
+                $servicemanAccount = Account::where('user_id', $serviceman->user_id)->lockForUpdate()->first();
+                $amount = round((float) $request['amount'], 2);
+                if (!$servicemanAccount || $amount > (float) $servicemanAccount->account_receivable) {
+                    throw new \DomainException(translate('Amount can not be greater than serviceman payout due'));
+                }
+
+                $adminId = User::where('user_type', ADMIN_USER_TYPES[0])->value('id');
+                $adminAccount = Account::where('user_id', $adminId)->lockForUpdate()->first();
+                if (!$adminAccount) throw new \RuntimeException('Admin account is missing');
+
+                $servicemanAccount->account_receivable -= $amount;
+                $servicemanAccount->save();
+                $adminAccount->total_expense += $amount;
+                $adminAccount->save();
+
+                Transaction::create([
+                    'ref_trx_id' => null,
+                    'booking_id' => null,
+                    'trx_type' => 'serviceman_payout',
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'balance' => $servicemanAccount->account_receivable,
+                    'from_user_id' => $adminId,
+                    'to_user_id' => $serviceman->user_id,
+                    'from_user_account' => ACCOUNT_STATES[3]['value'],
+                    'to_user_account' => null,
+                ]);
+                Transaction::create([
+                    'ref_trx_id' => null,
+                    'booking_id' => null,
+                    'trx_type' => 'serviceman_payout',
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'balance' => $adminAccount->total_expense,
+                    'from_user_id' => $adminId,
+                    'to_user_id' => $serviceman->user_id,
+                    'from_user_account' => ACCOUNT_STATES[1]['value'],
+                    'to_user_account' => ACCOUNT_STATES[3]['value'],
+                    'reference_note' => $request->input('note'),
+                ]);
+            });
+        } catch (\DomainException $exception) {
+            Toastr::error($exception->getMessage());
+            return back();
+        }
+
+        Toastr::success(translate('Serviceman payout recorded'));
+        return back();
+    }
+
+    /** Admin records the fixed manager salary after completing its bank transfer. */
+    public function payManagerSalary(Request $request): RedirectResponse
+    {
+        $this->authorize('provider_update');
+        $validator = Validator::make($request->all(), [
+            'provider_id' => 'required|exists:providers,id',
+            'salary_month' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'note' => 'nullable|string|max:255',
+        ]);
+        if ($validator->fails()) {
+            Toastr::error(translate('Select a valid salary month'));
+            return back();
+        }
+
+        $provider = $this->provider->find($request['provider_id']);
+        $amount = round((float) ($provider?->manager_monthly_salary ?? 0), 2);
+        if (!$provider || !providerIsManager($provider) || $amount <= 0) {
+            Toastr::error(translate('Configure a positive manager monthly salary first'));
+            return back();
+        }
+
+        $salaryMonth = Carbon::createFromFormat('Y-m', $request['salary_month'])->startOfMonth()->toDateString();
+        try {
+            DB::transaction(function () use ($provider, $amount, $salaryMonth, $request) {
+                $adminId = User::where('user_type', ADMIN_USER_TYPES[0])->value('id');
+                $adminAccount = Account::where('user_id', $adminId)->lockForUpdate()->first();
+                if (!$adminAccount) throw new \RuntimeException('Admin account is missing');
+                $adminAccount->total_expense += $amount;
+                $adminAccount->save();
+
+                $paymentId = (string) \Illuminate\Support\Str::uuid();
+                DB::table('manager_salary_payments')->insert([
+                    'id' => $paymentId,
+                    'provider_id' => $provider->id,
+                    'paid_by' => auth()->id(),
+                    'salary_month' => $salaryMonth,
+                    'amount' => $amount,
+                    'reference_note' => $request->input('note'),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                Transaction::create([
+                    'ref_trx_id' => null,
+                    'booking_id' => null,
+                    'trx_type' => 'manager_salary',
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'balance' => $adminAccount->total_expense,
+                    'from_user_id' => $adminId,
+                    'to_user_id' => $provider->user_id,
+                    'from_user_account' => ACCOUNT_STATES[1]['value'],
+                    'to_user_account' => null,
+                    'reference_note' => $salaryMonth . ($request->input('note') ? ' · ' . $request->input('note') : ''),
+                ]);
+            });
+        } catch (\Illuminate\Database\QueryException $exception) {
+            Toastr::error(translate('Salary for this month has already been recorded'));
+            return back();
+        }
+
+        Toastr::success(translate('Manager salary payment recorded'));
+        return back();
     }
 
     /**
@@ -306,6 +488,7 @@ class PendingCollectionController extends Controller
 
         $validator = Validator::make($request->all(), [
             'provider_id' => 'required|exists:providers,id',
+            'serviceman_id' => 'nullable|exists:servicemen,id',
             'amount' => 'required|numeric|min:1',
         ]);
 
@@ -315,6 +498,85 @@ class PendingCollectionController extends Controller
         }
 
         $providerUserId = get_user_id($request['provider_id'], PROVIDER_USER_TYPES[0]);
+        $provider = $this->provider->find($request['provider_id']);
+        if ($provider && providerIsManager($provider)) {
+            if (!$request->filled('serviceman_id')) {
+                Toastr::error(translate('Select a serviceman for direct manager-mode collection'));
+                return back();
+            }
+
+            $serviceman = DB::table('servicemen as s')
+                ->join('users as u', 'u.id', '=', 's.user_id')
+                ->where('s.id', $request['serviceman_id'])
+                ->where('s.provider_id', $provider->id)
+                ->select('s.id', 's.provider_id', 's.user_id', 'u.first_name', 'u.last_name')
+                ->first();
+            if (!$serviceman) {
+                Toastr::error(translate(DEFAULT_404['message']));
+                return back();
+            }
+
+            try {
+                DB::transaction(function () use ($request, $provider, $serviceman) {
+                    DB::table('servicemen')->where('id', $serviceman->id)->lockForUpdate()->first();
+                    $snapshot = PendingCollectionService::servicemanSnapshot($provider->id, $serviceman->id);
+                    $amount = round((float) $request['amount'], 2);
+                    if ($amount > (float) $snapshot['pending']) {
+                        throw new \DomainException(translate('Amount can not be greater than pending balance'));
+                    }
+
+                    $adminId = User::where('user_type', ADMIN_USER_TYPES[0])->value('id');
+                    $adminAccount = Account::where('user_id', $adminId)->lockForUpdate()->first();
+                    if (!$adminAccount) {
+                        throw new \RuntimeException('Admin account is missing');
+                    }
+                    $adminAccount->received_balance += $amount;
+                    $adminAccount->account_receivable = max(0, $adminAccount->account_receivable - $amount);
+                    $adminAccount->save();
+
+                    $this->collection->create([
+                        'provider_id' => $provider->id,
+                        'serviceman_id' => $serviceman->id,
+                        'amount' => $amount,
+                        'collected_by' => auth()->id(),
+                        'note' => $request->input('note') ?: 'Collected directly by admin',
+                    ]);
+
+                    $receiptTransaction = Transaction::create([
+                        'ref_trx_id' => null,
+                        'booking_id' => null,
+                        'trx_type' => TRX_TYPE['received_commission'],
+                        'debit' => 0,
+                        'credit' => $amount,
+                        'balance' => $adminAccount->received_balance,
+                        'from_user_id' => $serviceman->user_id,
+                        'to_user_id' => $adminId,
+                        'from_user_account' => null,
+                        'to_user_account' => ACCOUNT_STATES[1]['value'],
+                    ]);
+
+                    Transaction::create([
+                        'ref_trx_id' => $receiptTransaction->id,
+                        'booking_id' => null,
+                        'trx_type' => TRX_TYPE['receivable_commission'],
+                        'debit' => $amount,
+                        'credit' => 0,
+                        'balance' => $adminAccount->account_receivable,
+                        'from_user_id' => $adminId,
+                        'to_user_id' => $serviceman->user_id,
+                        'from_user_account' => ACCOUNT_STATES[3]['value'],
+                        'to_user_account' => null,
+                    ]);
+                });
+            } catch (\DomainException $exception) {
+                Toastr::error($exception->getMessage());
+                return back();
+            }
+
+            Toastr::success(translate('Amount collected directly from serviceman'));
+            return back();
+        }
+
         $providerUser = $this->user->with(['account'])->find($providerUserId);
 
         if (is_null($providerUser) || is_null($providerUser->account)) {

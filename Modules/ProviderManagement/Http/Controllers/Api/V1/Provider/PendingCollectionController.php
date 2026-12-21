@@ -38,6 +38,7 @@ class PendingCollectionController extends Controller
      */
     public function summary(Request $request): JsonResponse
     {
+        if (providerIsManager($request->user()->provider)) return $this->managerModeBlocked();
         $provider = $request->user()->provider;
         [$from, $to] = $this->dateRange($request);
 
@@ -81,6 +82,7 @@ class PendingCollectionController extends Controller
      */
     public function providerPayableDetail(Request $request): JsonResponse
     {
+        if (providerIsManager($request->user()->provider)) return $this->managerModeBlocked();
         $provider = $request->user()->provider;
         $userId = $request->user()->id;
 
@@ -194,6 +196,7 @@ class PendingCollectionController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        if (providerIsManager($request->user()->provider)) return $this->managerModeBlocked();
         $validator = Validator::make($request->all(), [
             'limit' => 'sometimes|numeric|min:1|max:200',
             'offset' => 'sometimes|numeric|min:1|max:100000',
@@ -228,6 +231,7 @@ class PendingCollectionController extends Controller
      */
     public function servicemanDetail(Request $request, string $id): JsonResponse
     {
+        if (providerIsManager($request->user()->provider)) return $this->managerModeBlocked();
         $provider = $request->user()->provider;
 
         $serviceman = $this->serviceman->with('user')
@@ -351,6 +355,7 @@ class PendingCollectionController extends Controller
      */
     public function collect(Request $request): JsonResponse
     {
+        if (providerIsManager($request->user()->provider)) return $this->managerModeBlocked();
         $validator = Validator::make($request->all(), [
             'serviceman_id' => 'required|exists:servicemen,id',
             'amount' => 'required|numeric|min:1',
@@ -398,6 +403,7 @@ class PendingCollectionController extends Controller
      */
     public function toggleStatus(Request $request): JsonResponse
     {
+        if (providerIsManager($request->user()->provider)) return $this->managerModeBlocked();
         $validator = Validator::make($request->all(), [
             'serviceman_id' => 'required|exists:servicemen,id',
             'is_active' => 'sometimes|in:0,1',
@@ -511,6 +517,14 @@ class PendingCollectionController extends Controller
      *
      * @return array{0: ?string, 1: ?string}
      */
+    private function managerModeBlocked(): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'Provider cash collection is disabled for manager accounts; admin collects directly from servicemen.',
+        ], 403);
+    }
+
     private function dateRange(Request $request): array
     {
         $from = $request['from'] ?? null;

@@ -1194,6 +1194,10 @@ if (!function_exists('providerCommissionPercentage')) {
      */
     function providerCommissionPercentage($provider): float
     {
+        if (providerIsManager($provider)) {
+            return (float) ($provider->admin_commission_percent ?? 0);
+        }
+
         if ((int) ($provider->independent_mode ?? 0) === 1) {
             return (float) ($provider->admin_commission_percent ?? 0);
         }
@@ -1201,6 +1205,14 @@ if (!function_exists('providerCommissionPercentage')) {
         return (float) ($provider->commission_status == 1
             ? $provider->commission_percentage
             : (business_config('default_commission', 'business_information'))?->live_values ?? 0);
+    }
+}
+
+if (!function_exists('providerIsManager')) {
+    /** Manager accounts run bookings but do not own a provider commission share. */
+    function providerIsManager($provider): bool
+    {
+        return !empty($provider) && ($provider->operating_mode ?? 'provider') === 'manager';
     }
 }
 
@@ -1213,6 +1225,10 @@ if (!function_exists('providerAdminCommission')) {
      */
     function providerAdminCommission($provider, float $baseAmount): float
     {
+        if (providerIsManager($provider)) {
+            return ($baseAmount * (float) ($provider->admin_commission_percent ?? 0)) / 100;
+        }
+
         if ((int) ($provider->independent_mode ?? 0) === 1) {
             $commission = ($baseAmount * (float) ($provider->admin_commission_percent ?? 0)) / 100;
 
@@ -1319,6 +1335,9 @@ if (!function_exists('providerBookingProviderReceivable')) {
     {
         if (empty($provider) && !empty($booking->provider_id)) {
             $provider = \Modules\ProviderManagement\Entities\Provider::find($booking->provider_id);
+        }
+        if (providerIsManager($provider)) {
+            return 0.0;
         }
         $owners = providerChargeOwners($provider);
 
@@ -1625,6 +1644,16 @@ if (!function_exists('providerChargeOwners')) {
         }
 
         if (empty($provider)) {
+            return $map;
+        }
+
+        // In manager mode, provider-specific fee ownership is disabled. Taxes,
+        // platform/extra fees remain on the admin side; service share is paid
+        // from the service cost split below.
+        if (providerIsManager($provider)) {
+            foreach (array_keys($map) as $key) {
+                $map[$key] = 'admin';
+            }
             return $map;
         }
 

@@ -95,7 +95,9 @@
                             @forelse($providers as $key => $provider)
                                 @php
                                     $stat = $stats[$provider->id] ?? [];
-                                    $pending = (float) ($provider->owner?->account?->account_payable ?? 0);
+                                    $pending = ($provider->operating_mode ?? 'provider') === 'manager'
+                                        ? (float) ($managerPending[$provider->id] ?? 0)
+                                        : (float) ($provider->owner?->account?->account_payable ?? 0);
                                     $overdueDays = (int) ($stat['overdue_days'] ?? 0);
                                     $isOverdue = $pending > 0 && $overdueDays >= $threshold;
                                 @endphp
@@ -104,6 +106,7 @@
                                     <td>
                                         <div class="d-flex flex-column">
                                             <span class="fw-semibold">{{$provider->company_name}}</span>
+                                            <small class="text-muted">{{($provider->operating_mode ?? 'provider') === 'manager' ? translate('Manager · direct serviceman collection') : translate('Provider')}}</small>
                                             <small class="text-muted">{{$provider->owner?->first_name}} {{$provider->owner?->last_name}}</small>
                                             <small class="text-muted">{{$provider->owner?->phone}}</small>
                                         </div>

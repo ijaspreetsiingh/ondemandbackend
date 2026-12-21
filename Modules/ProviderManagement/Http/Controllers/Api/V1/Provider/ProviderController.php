@@ -89,11 +89,12 @@ class ProviderController extends Controller
         }
 
         $data = [];
+        $provider = $request->user()->provider;
+        $isManager = providerIsManager($provider);
 
         $maxBookingAmount = (business_config('max_booking_amount', 'booking_setup'))->live_values;
 
         if (in_array('top_cards', $request['sections'])) {
-            $provider = $request->user()->provider;
             $providerId = $provider->id;
 
             // Provider ki APNI earning (ledger receivable = provider_earning) —
@@ -128,10 +129,12 @@ class ProviderController extends Controller
             // serviceman ka hissa. Independent mode me snapshot ka provider_earning
             // gross hota hai (usme serviceman ki kamai mixed hai) — provider app me
             // sirf apni kamai dikhani hai, isliye serviceman ka paisa nikaal dete hain.
-            $providerNetEarning = $get('provider_earning') - $get('serviceman_earning');
+            $providerNetEarning = $isManager ? 0 : $get('provider_earning') - $get('serviceman_earning');
 
             $data[] = ['top_cards' => [
                 'total_earning' => round($providerNetEarning, 2),
+                    'operating_mode' => $provider->operating_mode ?? 'provider',
+                    'manager_mode' => $isManager,
                 'earning_breakdown' => [
                     'provider_earning' => round($providerNetEarning, 2),
                     'provider_commission' => round($get('provider_commission'), 2),
@@ -329,6 +332,24 @@ class ProviderController extends Controller
         $provider = $request->user()->provider;
         $providerId = $provider->id;
         $now = Carbon::now();
+
+        if (providerIsManager($provider)) {
+            $zero = ['total' => 0, 'change' => 0];
+            return response()->json(response_formatter(DEFAULT_200, [
+                'today' => $zero,
+                'this_week' => $zero,
+                'this_month' => $zero,
+                'this_year' => $zero,
+                'commission' => [
+                    'admin_percent' => (float) ($provider->admin_commission_percent ?? 0),
+                    'serviceman_percent' => (float) ($provider->serviceman_commission_percent ?? 0),
+                    'provider_percent' => 0,
+                    'independent_mode' => 1,
+                    'operating_mode' => 'manager',
+                    'manager_mode' => true,
+                ],
+            ]), 200);
+        }
 
         $selectedYear = $request->query('year');
         $selectedMonth = $request->query('month');
@@ -1063,6 +1084,9 @@ class ProviderController extends Controller
     }
     public function transaction(Request $request): JsonResponse
     {
+        if (providerIsManager($request->user()->provider)) {
+            return response()->json(['success' => false, 'message' => 'Provider earnings and ledger are disabled for manager accounts.'], 403);
+        }
         $validator = Validator::make($request->all(), [
             'transaction_type' => 'nullable|in:paid_commission,paid_amount,all',
             'limit' => 'required|numeric|min:1|max:200',

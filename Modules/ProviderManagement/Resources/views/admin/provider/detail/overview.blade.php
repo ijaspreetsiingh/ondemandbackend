@@ -244,8 +244,13 @@
                             <div class="information-details-box h-100">
                                 <h2 class="information-details-box__title c1">{{translate('Commission and Payment Settings')}}</h2>
                                 <ul class="contact-list">
-                                    <li><strong>{{translate('Commission Mode')}}:</strong>&nbsp;{{ $provider->independent_mode ? translate('Independent') : translate('Standard') }}</li>
-                                    @if($provider->independent_mode)
+                                    <li><strong>{{translate('Operating Model')}}:</strong>&nbsp;{{ ($provider->operating_mode ?? 'provider') === 'manager' ? translate('Manager (salary based)') : translate('Provider') }}</li>
+                                    @if(($provider->operating_mode ?? 'provider') === 'manager')
+                                        <li><strong>{{translate('Monthly Salary')}}:</strong>&nbsp;{{ with_currency_symbol($provider->manager_monthly_salary ?? 0) }}</li>
+                                        <li><strong>{{translate('Admin Share')}}:</strong>&nbsp;{{ number_format((float)$provider->admin_commission_percent, 2) }}%</li>
+                                        <li><strong>{{translate('Serviceman Share')}}:</strong>&nbsp;{{ number_format((float)$provider->serviceman_commission_percent, 2) }}%</li>
+                                        <li><strong>{{translate('Provider Commission')}}:</strong>&nbsp;{{ with_currency_symbol(0) }}</li>
+                                    @elseif($provider->independent_mode)
                                         <li><strong>{{translate('Admin Commission')}}:</strong>&nbsp;{{ number_format((float)$provider->admin_commission_percent, 2) }}%</li>
                                         <li><strong>{{translate('Provider Commission')}}:</strong>&nbsp;{{ number_format((float)$provider->provider_commission_percent, 2) }}%</li>
                                         <li><strong>{{translate('Payment Fee')}}:</strong>&nbsp;{{ with_currency_symbol($provider->platform_fee_amount ?? 0) }} {{ $provider->platform_fee_label ?: '' }}</li>
