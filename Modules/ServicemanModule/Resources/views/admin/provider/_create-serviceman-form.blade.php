@@ -1,4 +1,5 @@
-<form action="{{route('admin.provider.serviceman.store', [$provider->id])}}" method="post" enctype="multipart/form-data">
+@php($servicemanProviderId = $provider->id ?? $providerId)
+<form action="{{ route('admin.provider.serviceman.store', [$servicemanProviderId]) }}" method="post" enctype="multipart/form-data">
                 @csrf
                 <div class="card">
                     <div class="card-body">

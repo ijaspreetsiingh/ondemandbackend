@@ -1049,6 +1049,26 @@ class ProviderController extends Controller
         } //serviceman_list
         elseif ($request->web_page == 'serviceman_list') {
             $queryParam = ['web_page' => $webPage];
+            $providerId = $id;
+
+            $assignedSubCategoryIds = $this->subscribedService
+                ->where('provider_id', $providerId)
+                ->where('is_subscribed', 1)
+                ->pluck('sub_category_id')
+                ->filter()
+                ->unique();
+            $assignedCategories = $this->category->newQueryWithoutScopes()
+                ->whereIn('id', $assignedSubCategoryIds)
+                ->get(['id', 'name', 'parent_id']);
+            $parentNames = $this->category->newQueryWithoutScopes()
+                ->whereIn('id', $assignedCategories->pluck('parent_id')->filter()->unique())
+                ->pluck('name', 'id');
+            $categories = $assignedCategories->map(fn ($category) => [
+                'id' => $category->id,
+                'label' => $category->parent_id
+                    ? ($parentNames[$category->parent_id] ?? '') . ' → ' . $category->name
+                    : $category->name,
+            ])->values();
 
             $servicemen = $this->serviceman
                 ->with(['user'])
@@ -1067,8 +1087,7 @@ class ProviderController extends Controller
                 ->get()
                 ->keyBy('serviceman_id');
 
-            $providerId = $id;
-            return view('providermanagement::admin.provider.detail.serviceman-list', compact('servicemen', 'webPage', 'servicemanRatingStats', 'providerId'));
+            return view('providermanagement::admin.provider.detail.serviceman-list', compact('servicemen', 'webPage', 'servicemanRatingStats', 'providerId', 'categories'));
         } //settings
         elseif ($request->web_page == 'settings') {
             $provider = $this->provider->find($id);
