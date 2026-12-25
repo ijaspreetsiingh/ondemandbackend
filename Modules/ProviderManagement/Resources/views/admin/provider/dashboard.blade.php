@@ -171,8 +171,8 @@
                     <div class="row g-3">
                         @forelse($servicemen as $serviceman)
                             @php
-                                $sStats = $servicemanStats->get($serviceman->id);
-                                $sTotal = $sStats ? $sStats->sum('total') : 0;
+                                $sStats = $servicemanStats->get($serviceman->id, collect());
+                                $sTotal = $sStats->sum('total');
                                 $sCompleted = $sStats->firstWhere('booking_status', 'completed')->total ?? 0;
                                 $sOngoing = $sStats->firstWhere('booking_status', 'ongoing')->total ?? 0;
                                 $sCanceled = $sStats->firstWhere('booking_status', 'canceled')->total ?? 0;

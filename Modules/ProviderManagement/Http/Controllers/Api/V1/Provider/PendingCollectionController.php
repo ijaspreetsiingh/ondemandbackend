@@ -358,7 +358,7 @@ class PendingCollectionController extends Controller
         if (providerIsManager($request->user()->provider)) return $this->managerModeBlocked();
         $validator = Validator::make($request->all(), [
             'serviceman_id' => 'required|exists:servicemen,id',
-            'amount' => 'required|numeric|min:1',
+            'amount' => 'required|numeric|decimal:0,2|min:0.01',
             'note' => 'sometimes|string|max:255',
         ]);
 

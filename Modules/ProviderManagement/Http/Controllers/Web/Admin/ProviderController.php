@@ -40,6 +40,7 @@ use Modules\ProviderManagement\Entities\Provider;
 use Modules\ProviderManagement\Entities\ProviderCategoryRequest;
 use Modules\ProviderManagement\Entities\ProviderSetting;
 use Modules\ProviderManagement\Entities\SubscribedService;
+use Modules\ProviderManagement\Lib\PendingCollectionService;
 use Modules\ReviewModule\Entities\Review;
 use Modules\ServiceManagement\Entities\Service;
 use Modules\TransactionModule\Entities\Transaction;
@@ -1004,9 +1005,19 @@ class ProviderController extends Controller
                 })
                 ->latest()->paginate(pagination_limit())->appends($queryParam);
 
+            // Provider-created / provider-owned service records are managed here
+            // separately from category subscriptions. Scope by provider so this
+            // tab cannot expose another provider's services.
+            $providerServices = $this->service
+                ->where('provider_id', $id)
+                ->with(['category:id,name', 'subCategory:id,name', 'variations'])
+                ->latest()
+                ->paginate(pagination_limit(), ['*'], 'services_page')
+                ->appends($queryParam);
+
             //$subscribed_services = $this->subscribedService->with(['sub_category'])->withCount(['services'])->where('provider_id', $id)->latest()->paginate(pagination_limit())->appends($queryParam);
 
-            return view('providermanagement::admin.provider.detail.subscribed-services', compact('subCategories', 'webPage', 'status', 'search'));
+            return view('providermanagement::admin.provider.detail.subscribed-services', compact('subCategories', 'providerServices', 'webPage', 'status', 'search'));
 
         } //bookings
         elseif ($request->web_page == 'bookings') {
@@ -1322,7 +1333,14 @@ class ProviderController extends Controller
                 ->sum('accounts.account_receivable');
 
             if ($legacyProviderBalance > 0.009 || $legacyServicemanDue > 0.009) {
-                Toastr::error(translate('Settle all existing provider and serviceman balances before changing the operating model'));
+                $currency = currency_symbol();
+                Toastr::error(
+                    'Cannot change the operating model because balances are pending. Provider balance: '
+                    . $currency . number_format(max($legacyProviderBalance, 0), 2)
+                    . '; serviceman pending: '
+                    . $currency . number_format(max($legacyServicemanDue, 0), 2)
+                    . '. Clear both balances first.'
+                );
                 return back()->withInput();
             }
         }

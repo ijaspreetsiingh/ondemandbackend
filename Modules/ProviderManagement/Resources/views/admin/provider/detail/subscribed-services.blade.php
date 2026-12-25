@@ -132,6 +132,74 @@
                                     <div class="d-flex justify-content-end">
                                         {!! $subCategories->links() !!}
                                     </div>
+
+                                    <hr class="my-4">
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+                                        <h4 class="mb-0">{{translate('Provider Services')}}</h4>
+                                        <span class="text-muted">{{translate('Total')}}: {{$providerServices->total()}}</span>
+                                    </div>
+                                    <div class="table-responsive">
+                                        <table class="table align-middle">
+                                            <thead>
+                                            <tr>
+                                                <th>{{translate('Service')}}</th>
+                                                <th>{{translate('Category')}}</th>
+                                                <th>{{translate('Sub Category')}}</th>
+                                                <th>{{translate('Price')}}</th>
+                                                <th>{{translate('Status')}}</th>
+                                                <th>{{translate('Action')}}</th>
+                                            </tr>
+                                            </thead>
+                                            <tbody>
+                                            @forelse($providerServices as $service)
+                                                <tr>
+                                                    <td>
+                                                        <div class="d-flex align-items-center gap-2">
+                                                            <img src="{{$service->cover_image_full_path ?? asset('public/assets/admin-module/img/placeholder.png')}}" alt="" width="40" height="40" class="rounded">
+                                                            <div>
+                                                                <a href="{{route('admin.service.detail', [$service->id])}}">{{$service->name}}</a>
+                                                                <div class="fs-12 text-muted">{{\Illuminate\Support\Str::limit($service->short_description ?? '', 60)}}</div>
+                                                            </div>
+                                                        </div>
+                                                    </td>
+                                                    <td>{{translate($service->category->name ?? '-')}}</td>
+                                                    <td>{{translate($service->subCategory->name ?? '-')}}</td>
+                                                    <td>
+                                                        @forelse($service->variations as $variation)
+                                                            <div class="fs-12">{{$variation->variant}}: <b>{{with_currency_symbol($variation->price)}}</b></div>
+                                                        @empty
+                                                            -
+                                                        @endforelse
+                                                    </td>
+                                                    <td>
+                                                        @can('service_manage_status')
+                                                            <label class="switcher" data-bs-toggle="modal" data-bs-target="#deactivateAlertModal">
+                                                                <input class="switcher_input route-alert" data-route="{{route('admin.service.status-update', [$service->id])}}" data-message="{{translate('want_to_update_status')}}" type="checkbox" {{$service->is_active ? 'checked' : ''}}>
+                                                                <span class="switcher_control"></span>
+                                                            </label>
+                                                        @else
+                                                            <span class="badge badge-pill {{$service->is_active ? 'badge-success' : 'badge-secondary'}}">{{translate($service->is_active ? 'Active' : 'Inactive')}}</span>
+                                                        @endcan
+                                                    </td>
+                                                    <td>
+                                                        <div class="d-flex gap-2">
+                                                            @can('service_update')
+                                                                <a href="{{route('admin.service.edit', [$service->id])}}" class="action-btn btn--light-primary" style="--size: 30px"><span class="material-icons">edit</span></a>
+                                                            @endcan
+                                                            @can('service_delete')
+                                                                <button type="button" data-id="delete-service-{{$service->id}}" data-message="{{translate('want_to_delete_this_service')}}?" class="action-btn btn--danger form-alert" style="--size: 30px"><span class="material-symbols-outlined">delete</span></button>
+                                                                <form action="{{route('admin.service.delete', [$service->id])}}" method="post" id="delete-service-{{$service->id}}" class="hidden">@csrf @method('DELETE')</form>
+                                                            @endcan
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            @empty
+                                                <tr><td colspan="6" class="text-center">{{translate('No data available')}}</td></tr>
+                                            @endforelse
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <div class="d-flex justify-content-end">{!! $providerServices->links() !!}</div>
                                 </div>
                             </div>
                         </div>

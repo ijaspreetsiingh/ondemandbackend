@@ -35,7 +35,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(Request $request)
     {
-        if(env('FORCE_HTTPS', false) || env('RAILWAY_PUBLIC_DOMAIN')) {
+        // TrustProxies honors Railway's X-Forwarded-Proto header. Only force
+        // HTTPS when explicitly configured so direct HTTP/IP access does not
+        // generate asset URLs for an IP address without a matching TLS cert.
+        if (env('FORCE_HTTPS', false)) {
             \URL::forceScheme('https');
         }
 

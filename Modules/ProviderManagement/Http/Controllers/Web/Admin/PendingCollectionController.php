@@ -331,6 +331,7 @@ class PendingCollectionController extends Controller
             'servicemanCollections',
             'bookingLedgers',
             'salaryPayments',
+            'isManager',
         ));
     }
 
@@ -489,7 +490,7 @@ class PendingCollectionController extends Controller
         $validator = Validator::make($request->all(), [
             'provider_id' => 'required|exists:providers,id',
             'serviceman_id' => 'nullable|exists:servicemen,id',
-            'amount' => 'required|numeric|min:1',
+            'amount' => 'required|numeric|decimal:0,2|min:0.01',
         ]);
 
         if ($validator->fails()) {
