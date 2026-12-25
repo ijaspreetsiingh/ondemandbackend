@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Modules\BookingModule\Entities\Booking;
@@ -1008,10 +1009,17 @@ class ProviderController extends Controller
             // Provider-created / provider-owned service records are managed here
             // separately from category subscriptions. Scope by provider so this
             // tab cannot expose another provider's services.
-            $providerServices = $this->service
-                ->where('provider_id', $id)
+            $providerServiceQuery = $this->service
                 ->with(['category:id,name', 'subCategory:id,name', 'variations'])
-                ->latest()
+                ->latest();
+            if (Schema::hasColumn('services', 'provider_id')) {
+                $providerServiceQuery->where('provider_id', $id);
+            } else {
+                // Keep category subscriptions available until the provider-service
+                // columns migration has been run on an older production database.
+                $providerServiceQuery->whereRaw('1 = 0');
+            }
+            $providerServices = $providerServiceQuery
                 ->paginate(pagination_limit(), ['*'], 'services_page')
                 ->appends($queryParam);
 
