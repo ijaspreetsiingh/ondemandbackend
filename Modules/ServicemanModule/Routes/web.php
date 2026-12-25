@@ -1,8 +1,15 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Modules\ServicemanModule\Http\Controllers\Web\Admin\ProviderServicemanController;
 use Modules\ServicemanModule\Http\Controllers\Web\Provider\ServicemanController;
 use Modules\ServicemanModule\Http\Controllers\Web\Serviceman\ServicemanPanelController;
+
+Route::group(['prefix' => 'admin/provider/{provider_id}/serviceman', 'as' => 'admin.provider.serviceman.', 'middleware' => ['admin', 'actch:admin_panel']], function () {
+    Route::get('create', [ProviderServicemanController::class, 'create'])->name('create');
+    Route::post('store', [ProviderServicemanController::class, 'store'])->name('store');
+    Route::delete('{serviceman_id}', [ProviderServicemanController::class, 'destroy'])->name('delete');
+});
 
 Route::group(['prefix' => 'provider', 'as' => 'provider.', 'namespace' => 'Web\Provider', 'middleware' => ['provider']], function () {
 

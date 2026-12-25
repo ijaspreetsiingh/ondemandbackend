@@ -1059,7 +1059,8 @@ class ProviderController extends Controller
                 ->get()
                 ->keyBy('serviceman_id');
 
-            return view('providermanagement::admin.provider.detail.serviceman-list', compact('servicemen', 'webPage', 'servicemanRatingStats'));
+            $providerId = $id;
+            return view('providermanagement::admin.provider.detail.serviceman-list', compact('servicemen', 'webPage', 'servicemanRatingStats', 'providerId'));
         } //settings
         elseif ($request->web_page == 'settings') {
             $provider = $this->provider->find($id);

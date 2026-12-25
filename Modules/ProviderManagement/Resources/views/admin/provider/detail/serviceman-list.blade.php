@@ -57,11 +57,19 @@
                             ? $servicemanRatingStats->sum(fn($stat) => ((float) $stat->avg_rating) * ((int) $stat->total_ratings)) / $totalRatingsTracked
                             : 0;
                     @endphp
-                    <div class="d-flex flex-wrap gap-4 mb-3 pb-2 border-bottom">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom">
+                        <div class="d-flex flex-wrap gap-4">
                         <span class="title-color fw-medium">{{translate('Total_Servicemen')}}: {{$servicemen->total()}}</span>
                         <span class="title-color fw-medium">{{translate('ratings')}}: {{$totalRatingsTracked}}</span>
                         <span class="title-color fw-medium">{{translate('reviews')}}: {{$totalReviewsTracked}}</span>
                         <span class="title-color fw-medium">{{translate('Average_Rating')}}: {{number_format($avgRatingTracked, 1)}}/5</span>
+                        </div>
+                        @can('provider_update')
+                            <a href="{{ route('admin.provider.serviceman.create', [$providerId]) }}" class="btn btn--primary">
+                                <span class="material-icons">add</span>
+                                {{ translate('Add_New_Serviceman') }}
+                            </a>
+                        @endcan
                     </div>
 
                     <div class="service-man-list">
@@ -90,6 +98,20 @@
                                              {{ $servicemanStat->total_reviews ?? 0 }} {{translate('reviews')}})
                                         </span>
                                     </div>
+                                    @can('provider_update')
+                                        <div class="d-flex justify-content-end mt-3">
+                                            <button type="button" data-id="delete-serviceman-{{$serviceman->id}}"
+                                                    data-message="{{ translate('want_to_delete_this_serviceman') }}?"
+                                                    class="action-btn btn--danger form-alert" style="--size: 30px">
+                                                <span class="material-symbols-outlined">delete</span>
+                                            </button>
+                                            <form action="{{ route('admin.provider.serviceman.delete', [$providerId, $serviceman->id]) }}"
+                                                  method="post" id="delete-serviceman-{{$serviceman->id}}" class="hidden">
+                                                @csrf
+                                                @method('DELETE')
+                                            </form>
+                                        </div>
+                                    @endcan
                                 </div>
                             </div>
                         @endforeach
