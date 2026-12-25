@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Validation\Rule;
 use Modules\BusinessSettingsModule\Entities\Translation;
 use Modules\CategoryManagement\Entities\Category;
 use Modules\ProviderManagement\Entities\SubscribedService;
@@ -84,11 +85,19 @@ class SubCategoryController extends Controller
         }
 
         $request->validate([
-            'name' => 'required|unique:categories',
-            'name.0' => 'required',
-            'parent_id' => 'required|exists:categories,id',
-            'short_description' => 'required',
-            'short_description.0' => 'required',
+            'name' => 'required|array|min:1',
+            'name.0' => 'required|string|max:255|unique:categories,name',
+            'name.*' => 'nullable|string|max:255',
+            'lang' => 'required|array|min:1',
+            'lang.0' => 'required|in:default',
+            'lang.*' => 'required|string|max:10',
+            'parent_id' => [
+                'required',
+                Rule::exists('categories', 'id')->where('position', 1),
+            ],
+            'short_description' => 'required|array|min:1',
+            'short_description.0' => 'required|string',
+            'short_description.*' => 'nullable|string',
             'image' => 'required|image|max:'. uploadMaxFileSizeInKB('image') .'|mimes:' . implode(',', array_column(IMAGEEXTENSION, 'key')),
         ],
             [
@@ -208,11 +217,19 @@ class SubCategoryController extends Controller
         }
 
         $request->validate([
-            'name' => 'required|unique:categories,name,' . $id,
-            'name.0' => 'required',
-            'parent_id' => 'required|exists:categories,id',
-            'short_description' => 'required',
-            'short_description.0' => 'required',
+            'name' => 'required|array|min:1',
+            'name.0' => 'required|string|max:255|unique:categories,name,' . $id,
+            'name.*' => 'nullable|string|max:255',
+            'lang' => 'required|array|min:1',
+            'lang.0' => 'required|in:default',
+            'lang.*' => 'required|string|max:10',
+            'parent_id' => [
+                'required',
+                Rule::exists('categories', 'id')->where('position', 1),
+            ],
+            'short_description' => 'required|array|min:1',
+            'short_description.0' => 'required|string',
+            'short_description.*' => 'nullable|string',
             'image' => 'image|max:'. uploadMaxFileSizeInKB('image') .'|mimes:' . implode(',', array_column(IMAGEEXTENSION, 'key')),
         ],
             [
