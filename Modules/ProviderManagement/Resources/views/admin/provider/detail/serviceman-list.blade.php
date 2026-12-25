@@ -65,10 +65,10 @@
                         <span class="title-color fw-medium">{{translate('Average_Rating')}}: {{number_format($avgRatingTracked, 1)}}/5</span>
                         </div>
                         @can('provider_update')
-                            <a href="{{ route('admin.provider.serviceman.create', [$providerId]) }}" class="btn btn--primary">
+                            <button type="button" class="btn btn--primary" data-bs-toggle="modal" data-bs-target="#addServicemanModal">
                                 <span class="material-icons">add</span>
                                 {{ translate('Add_New_Serviceman') }}
-                            </a>
+                            </button>
                         @endcan
                     </div>
 
@@ -120,4 +120,33 @@
             </div>
         </div>
     </div>
+    @can('provider_update')
+        <div class="modal fade" id="addServicemanModal" tabindex="-1" aria-labelledby="addServicemanModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="addServicemanModalLabel">
+                            {{ translate('Add_New_Serviceman') }}
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ translate('Close') }}"></button>
+                    </div>
+                    <div class="modal-body">
+                        @include('servicemanmodule::admin.provider._create-serviceman-form')
+                    </div>
+                </div>
+            </div>
+        </div>
+        @if ($errors->any())
+            @push('script')
+                <script>
+                    document.addEventListener('DOMContentLoaded', function () {
+                        const modalElement = document.getElementById('addServicemanModal');
+                        if (modalElement && window.bootstrap) {
+                            bootstrap.Modal.getOrCreateInstance(modalElement).show();
+                        }
+                    });
+                </script>
+            @endpush
+        @endif
+    @endcan
 @endsection
