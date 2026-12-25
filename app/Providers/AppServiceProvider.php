@@ -35,11 +35,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(Request $request)
     {
-        // TrustProxies honors Railway's X-Forwarded-Proto header. A raw IP
-        // cannot use a domain certificate, so do not force HTTPS for IP hosts.
+        // A raw IP cannot use a domain certificate. Force generated URLs to
+        // HTTP for IP-host requests, even if a proxy reports HTTPS upstream.
         $isIpHost = filter_var($request->getHost(), FILTER_VALIDATE_IP) !== false;
         $forceHttps = env('FORCE_HTTPS', false) || env('RAILWAY_PUBLIC_DOMAIN');
-        if ($forceHttps && !$isIpHost) {
+        if ($isIpHost) {
+            \URL::forceScheme('http');
+        } elseif ($forceHttps) {
             \URL::forceScheme('https');
         }
 
