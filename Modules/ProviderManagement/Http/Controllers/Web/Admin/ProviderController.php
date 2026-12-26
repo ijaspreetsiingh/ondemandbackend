@@ -399,7 +399,7 @@ class ProviderController extends Controller
             ->when($from, fn ($q) => $q->where('bookings.created_at', '>=', $from))
             ->when($to, fn ($q) => $q->where('bookings.created_at', '<=', $to))
             ->leftJoin('users', 'users.id', '=', 'bookings.customer_id')
-            ->select('bookings.id', 'bookings.booking_status', 'bookings.total_booking_amount', 'bookings.created_at', 'bookings.auto_assigned', 'users.first_name', 'users.last_name')
+            ->select('bookings.id', 'bookings.readable_id', 'bookings.booking_status', 'bookings.total_booking_amount', 'bookings.created_at', 'bookings.auto_assigned', 'bookings.serviceman_id', 'users.first_name', 'users.last_name')
             ->orderByDesc('bookings.created_at')->limit(15)->get();
 
         // Fetch reviews grouped by service with ratings
@@ -469,6 +469,57 @@ class ProviderController extends Controller
             ->select('booking_status', DB::raw('count(*) as total'))
             ->groupBy('booking_status')->get()->pluck('total', 'booking_status');
 
+        $allCompletedBookings = $this->booking->with('provider')
+            ->where('serviceman_id', $id)
+            ->where('booking_status', 'completed')
+            ->get();
+        $completedAmountRows = DB::table('booking_details_amounts')
+            ->whereIn('booking_id', $allCompletedBookings->pluck('id'))
+            ->whereNull('booking_repeat_id')
+            ->get()
+            ->keyBy('booking_id');
+        $calculateServicemanEarning = function ($bookings) use ($completedAmountRows) {
+            return round($bookings->sum(function ($booking) use ($completedAmountRows) {
+                $amounts = $completedAmountRows->get($booking->id);
+                if ($amounts) {
+                    $shares = [
+                        'admin_commission' => $amounts->admin_commission ?? 0,
+                        'provider_commission' => $amounts->provider_commission ?? 0,
+                        'serviceman_earning' => $amounts->serviceman_earning ?? 0,
+                        'discount_by_admin' => $amounts->discount_by_admin ?? 0,
+                        'coupon_discount_by_admin' => $amounts->coupon_discount_by_admin ?? 0,
+                        'campaign_discount_by_admin' => $amounts->campaign_discount_by_admin ?? 0,
+                    ];
+                } else {
+                    $commission = $booking->calculateCommissionDetails($booking);
+                    $shares = [
+                        'admin_commission' => $commission['adminCommission'] ?? 0,
+                        'provider_commission' => $commission['providerCommission'] ?? 0,
+                        'serviceman_earning' => $commission['servicemanEarning'] ?? 0,
+                        'discount_by_admin' => 0,
+                        'coupon_discount_by_admin' => 0,
+                        'campaign_discount_by_admin' => 0,
+                    ];
+                }
+
+                $breakdown = PendingCollectionService::bookingDueBreakdown(
+                    $booking->provider,
+                    (object) array_merge($shares, [
+                        'extra_fee' => $booking->extra_fee ?? 0,
+                        'total_tax_amount' => $booking->total_tax_amount ?? 0,
+                        'platform_fee' => $booking->platform_fee ?? 0,
+                    ])
+                );
+
+                return (float) ($breakdown['serviceman_earning'] ?? 0);
+            }), 2);
+        };
+        $periodCompletedBookings = $allCompletedBookings
+            ->when($from, fn ($bookings) => $bookings->filter(fn ($booking) => $booking->created_at >= $from))
+            ->when($to, fn ($bookings) => $bookings->filter(fn ($booking) => $booking->created_at <= $to));
+        $periodEarning = $calculateServicemanEarning($periodCompletedBookings);
+        $totalEarning = $calculateServicemanEarning($allCompletedBookings);
+
         $assignedByProvider = (clone $periodBookings)->where('auto_assigned', 0)->count();
         $autoAssigned = (clone $periodBookings)->where('auto_assigned', 1)->count();
 
@@ -494,12 +545,14 @@ class ProviderController extends Controller
             ->when($from, fn ($q) => $q->where('bookings.created_at', '>=', $from))
             ->when($to, fn ($q) => $q->where('bookings.created_at', '<=', $to))
             ->leftJoin('users', 'users.id', '=', 'bookings.customer_id')
-            ->select('bookings.id', 'bookings.booking_status', 'bookings.total_booking_amount', 'bookings.created_at', 'bookings.auto_assigned', 'users.first_name', 'users.last_name', 'users.phone')
-            ->orderByDesc('bookings.created_at')->limit(20)->get();
+            ->select('bookings.id', 'bookings.readable_id', 'bookings.booking_status', 'bookings.total_booking_amount', 'bookings.created_at', 'bookings.auto_assigned', 'users.first_name', 'users.last_name', 'users.phone')
+            ->orderByDesc('bookings.created_at')
+            ->paginate(pagination_limit())
+            ->appends($request->query());
 
         return view('providermanagement::admin.provider.serviceman-dashboard', compact(
             'serviceman', 'from', 'to', 'periodStatuses', 'allStatuses', 'assignedByProvider', 'autoAssigned',
-            'currentBooking', 'channels', 'calls', 'recentBookings'
+            'currentBooking', 'channels', 'calls', 'recentBookings', 'periodEarning', 'totalEarning'
         ));
     }
 
@@ -1034,12 +1087,14 @@ class ProviderController extends Controller
             $queryParam = ['web_page' => $webPage, 'search' => $search];
 
             $bookings = $this->booking->where('provider_id', $id)
-                ->with(['customer'])
-                ->where(function ($query) use ($request) {
-                    $keys = explode(' ', $request['search']);
-                    foreach ($keys as $key) {
-                        $query->where('readable_id', 'LIKE', '%' . $key . '%');
-                    }
+                ->with(['customer', 'serviceman.user'])
+                ->when($request->filled('search'), function ($query) use ($request) {
+                    $keys = explode(' ', trim($request->input('search')));
+                    $query->where(function ($query) use ($keys) {
+                        foreach ($keys as $key) {
+                            $query->orWhere('readable_id', 'LIKE', '%' . $key . '%');
+                        }
+                    });
                 })
                 ->latest()
                 ->paginate(pagination_limit())->appends($queryParam);

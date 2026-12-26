@@ -79,7 +79,11 @@
                                 <div class="service-man-list__item_header">
                                     <img src="{{$serviceman?->user->profile_image_full_path}}"
                                         alt="{{ translate('profile_image') }}">
-                                    <h4 class="service-man-name">{{ Str::limit($serviceman->user ? $serviceman->user->first_name.' '.$serviceman->user->last_name:'', 30) }}</h4>
+                                    <h4 class="service-man-name">
+                                        <a href="{{ route('admin.provider.serviceman_dashboard', $serviceman->id) }}">
+                                            {{ Str::limit($serviceman->user ? $serviceman->user->first_name.' '.$serviceman->user->last_name:'', 30) }}
+                                        </a>
+                                    </h4>
                                     <a class="service-man-phone"
                                        href="tel:+880372786552">{{$serviceman->user->phone}}</a>
                                 </div>
@@ -88,6 +92,10 @@
                                        href="mailto:example@email.com">{{$serviceman->user->email}}</a>
                                     <p class="service-man-address">
                                     </p>
+                                    <a href="{{ route('admin.provider.serviceman_dashboard', $serviceman->id) }}" class="btn btn--light-primary btn-sm mt-2">
+                                        <span class="material-icons align-middle">analytics</span>
+                                        {{ translate('View Service Stats') }}
+                                    </a>
                                     <div class="d-flex align-items-center gap-3 mt-2">
                                         <span class="d-flex align-items-center gap-1 title-color fw-medium">
                                             <span class="material-icons" style="font-size:16px;color:#FFB900;">star</span>

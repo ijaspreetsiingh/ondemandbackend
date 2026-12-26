@@ -87,6 +87,8 @@
                                     <tr>
                                         <th>{{translate('Booking_ID')}}</th>
                                         <th>{{translate('Customer_Info')}}</th>
+                                        <th>{{translate('Status')}}</th>
+                                        <th>{{translate('Service_Man')}}</th>
                                         <th>{{translate('Total_Amount')}}</th>
                                         <th>{{translate('Payment_Status')}}</th>
                                         <th>{{translate('Schedule_Date')}}</th>
@@ -113,6 +115,18 @@
                                                     <span class="opacity-50">{{translate('Customer_not_available')}}</span>
                                                 @endif
                                             </td>
+                                            <td>
+                                                <span class="badge badge-pill badge-{{ $booking->booking_status == 'completed' ? 'success' : ($booking->booking_status == 'canceled' ? 'danger' : ($booking->booking_status == 'ongoing' ? 'info' : 'warning')) }}">
+                                                    {{ translate($booking->booking_status) }}
+                                                </span>
+                                            </td>
+                                            <td>
+                                                @if($booking->serviceman?->user)
+                                                    {{ trim($booking->serviceman->user->first_name . ' ' . $booking->serviceman->user->last_name) }}
+                                                @else
+                                                    <span class="text-warning">{{ translate('unassigned') }}</span>
+                                                @endif
+                                            </td>
                                             <td>{{$booking->total_booking_amount}}</td>
                                             <td>
                                                 <span class="badge badge badge-{{$booking->is_paid?'success':'danger'}} radius-50">
@@ -124,12 +138,19 @@
                                             <td>{{date('d-M-Y h:ia',strtotime($booking->created_at))}}</td>
                                             <td>
                                                 <div class="table-actions">
-                                                    <a href="{{route('admin.booking.details', [$booking->id,'web_page'=>'details'])}}"
-                                                       type="button"
-                                                       class="table-actions_view btn btn--light-primary fw-medium text-capitalize fz-14">
-                                                        <span class="material-icons">visibility</span>
-                                                        {{translate('View_Details')}}
-                                                    </a>
+                                                    @if(in_array($booking->booking_status, ['pending', 'accepted', 'ongoing'], true))
+                                                        <a href="{{route('admin.booking.details', [$booking->id,'web_page'=>'details'])}}"
+                                                           class="btn btn--light-primary fw-medium text-capitalize fz-14">
+                                                            <span class="material-icons">assignment_ind</span>
+                                                            {{ $booking->serviceman_id ? translate('Re Assign') : translate('Assign') }}
+                                                        </a>
+                                                    @else
+                                                        <a href="{{route('admin.booking.details', [$booking->id,'web_page'=>'details'])}}"
+                                                           class="table-actions_view btn btn--light-primary fw-medium text-capitalize fz-14">
+                                                            <span class="material-icons">visibility</span>
+                                                            {{translate('View_Details')}}
+                                                        </a>
+                                                    @endif
                                                 </div>
                                             </td>
                                         </tr>

@@ -8,9 +8,14 @@
 
             <div class="page-title-wrap mb-3 d-flex align-items-center flex-wrap gap-2 justify-content-between">
                 <h2 class="page-title mb-0">{{ translate('Provider Dashboard') }}</h2>
-                <a href="{{ route('admin.provider.list') }}" class="btn btn--secondary btn-sm">
-                    <span class="material-icons align-middle">arrow_back</span> {{ translate('Back to List') }}
-                </a>
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{{ route('admin.provider.details', [$provider->id, 'web_page' => 'bookings']) }}" class="btn btn--primary btn-sm">
+                        <span class="material-icons align-middle">list_alt</span> {{ translate('All Bookings') }}
+                    </a>
+                    <a href="{{ route('admin.provider.list') }}" class="btn btn--secondary btn-sm">
+                        <span class="material-icons align-middle">arrow_back</span> {{ translate('Back to List') }}
+                    </a>
+                </div>
             </div>
 
             {{-- Provider header --}}
@@ -359,26 +364,36 @@
                         <table class="table align-middle">
                             <thead class="text-nowrap">
                                 <tr>
-                                    <th>#</th>
+                                    <th>{{ translate('Booking_ID') }}</th>
                                     <th>{{ translate('Customer') }}</th>
                                     <th>{{ translate('Status') }}</th>
                                     <th>{{ translate('Amount') }}</th>
                                     <th>{{ translate('Assign') }}</th>
                                     <th>{{ translate('Date') }}</th>
+                                    <th>{{ translate('Action') }}</th>
                                 </tr>
                             </thead>
                             <tbody>
                             @forelse($recentBookings as $key => $booking)
                                 <tr>
-                                    <td>{{ $key + 1 }}</td>
+                                    <td>
+                                        <a href="{{ route('admin.booking.details', [$booking->id, 'web_page' => 'details']) }}">
+                                            {{ $booking->readable_id ?? $booking->id }}
+                                        </a>
+                                    </td>
                                     <td>{{ trim(($booking->first_name ?? '') . ' ' . ($booking->last_name ?? '')) ?: '-' }}</td>
                                     <td><span class="badge badge-pill badge-{{ $booking->booking_status == 'completed' ? 'success' : ($booking->booking_status == 'canceled' ? 'danger' : ($booking->booking_status == 'ongoing' ? 'info' : 'warning')) }}">{{ $booking->booking_status }}</span></td>
                                     <td>{{ with_currency_symbol($booking->total_booking_amount) }}</td>
                                     <td>{{ $booking->auto_assigned ? translate('Auto') : translate('Manual') }}</td>
                                     <td>{{ $booking->created_at ? date('d M Y H:i', strtotime($booking->created_at)) : '-' }}</td>
+                                    <td>
+                                        <a href="{{ route('admin.booking.details', [$booking->id, 'web_page' => 'details']) }}" class="btn btn--light-primary btn-sm">
+                                            {{ in_array($booking->booking_status, ['pending', 'accepted', 'ongoing'], true) ? translate('Assign') : translate('View_Details') }}
+                                        </a>
+                                    </td>
                                 </tr>
                             @empty
-                                <tr><td colspan="6" class="text-center text-muted">{{ translate('No data available') }}</td></tr>
+                                <tr><td colspan="7" class="text-center text-muted">{{ translate('No data available') }}</td></tr>
                             @endforelse
                             </tbody>
                         </table>

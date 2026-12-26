@@ -9,8 +9,12 @@
 @section('content')
     <div class="main-content">
         <div class="container-fluid">
-            <div class="page-title-wrap mb-3">
-                <h2 class="page-title">{{translate('Provider_Details')}}</h2>
+            <div class="page-title-wrap mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <h2 class="page-title mb-0">{{translate('Provider_Details')}}</h2>
+                <a href="{{ route('admin.provider.dashboard', $provider->id) }}" class="btn btn--primary">
+                    <span class="material-icons align-middle">dashboard</span>
+                    {{ translate('Provider Dashboard') }}
+                </a>
             </div>
 
             <div class="mb-3">

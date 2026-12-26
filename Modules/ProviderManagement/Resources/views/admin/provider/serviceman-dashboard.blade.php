@@ -120,6 +120,18 @@
                     </div>
                 </div>
                 <div class="col-sm-6 col-xl-3">
+                    <div class="p-3 rounded border bg-primary bg-opacity-10">
+                        <div class="fs-12 text-muted">{{ translate('Period Earning') }} ({{ translate('Completed') }})</div>
+                        <h3 class="mb-0 text-primary">{{ with_currency_symbol($periodEarning) }}</h3>
+                    </div>
+                </div>
+                <div class="col-sm-6 col-xl-3">
+                    <div class="p-3 rounded border">
+                        <div class="fs-12 text-muted">{{ translate('Total Earning') }} ({{ translate('All time') }})</div>
+                        <h3 class="mb-0">{{ with_currency_symbol($totalEarning) }}</h3>
+                    </div>
+                </div>
+                <div class="col-sm-6 col-xl-3">
                     <div class="p-3 rounded border bg-warning bg-opacity-10">
                         <div class="fs-12 text-muted">{{ translate('Pending') }}</div>
                         <h3 class="mb-0 text-warning">{{ $periodStatuses['pending'] ?? 0 }}</h3>
@@ -156,19 +168,24 @@
                         <table class="table align-middle">
                             <thead class="text-nowrap">
                                 <tr>
-                                    <th>#</th>
+                                    <th>{{ translate('Booking_ID') }}</th>
                                     <th>{{ translate('Client') }}</th>
                                     <th>{{ translate('Phone') }}</th>
                                     <th>{{ translate('Status') }}</th>
                                     <th>{{ translate('Amount') }}</th>
                                     <th>{{ translate('Assign') }}</th>
                                     <th>{{ translate('Date') }}</th>
+                                    <th>{{ translate('Action') }}</th>
                                 </tr>
                             </thead>
                             <tbody>
                             @forelse($recentBookings as $key => $booking)
                                 <tr>
-                                    <td>{{ $key + 1 }}</td>
+                                    <td>
+                                        <a href="{{ route('admin.booking.details', [$booking->id, 'web_page' => 'details']) }}">
+                                            {{ $booking->readable_id ?? $booking->id }}
+                                        </a>
+                                    </td>
                                     <td>{{ trim(($booking->first_name ?? '') . ' ' . ($booking->last_name ?? '')) ?: '-' }}</td>
                                     <td>{{ $booking->phone ?? '-' }}</td>
                                     <td><span class="badge badge-pill badge-{{ $booking->booking_status == 'completed' ? 'success' : ($booking->booking_status == 'canceled' ? 'danger' : ($booking->booking_status == 'ongoing' ? 'info' : 'warning')) }}">{{ $booking->booking_status }}</span></td>
@@ -181,12 +198,20 @@
                                         @endif
                                     </td>
                                     <td>{{ $booking->created_at ? date('d M Y H:i', strtotime($booking->created_at)) : '-' }}</td>
+                                    <td>
+                                        <a href="{{ route('admin.booking.details', [$booking->id, 'web_page' => 'details']) }}" class="btn btn--light-primary btn-sm">
+                                            {{ translate('View_Details') }}
+                                        </a>
+                                    </td>
                                 </tr>
                             @empty
-                                <tr><td colspan="7" class="text-center text-muted">{{ translate('No data available') }}</td></tr>
+                                <tr><td colspan="8" class="text-center text-muted">{{ translate('No data available') }}</td></tr>
                             @endforelse
                             </tbody>
                         </table>
+                    </div>
+                    <div class="d-flex justify-content-end mt-3">
+                        {!! $recentBookings->links() !!}
                     </div>
                 </div>
             </div>
