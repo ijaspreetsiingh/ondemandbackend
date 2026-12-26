@@ -35,13 +35,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(Request $request)
     {
-        // A raw IP cannot use a domain certificate. Force generated URLs to
-        // HTTP for IP-host requests, even if a proxy reports HTTPS upstream.
+        // Honor the scheme reported by trusted proxies for IP and domain hosts.
         $isIpHost = filter_var($request->getHost(), FILTER_VALIDATE_IP) !== false;
         $forceHttps = env('FORCE_HTTPS', false) || env('RAILWAY_PUBLIC_DOMAIN');
-        if ($isIpHost) {
-            \URL::forceScheme('http');
-        } elseif ($forceHttps) {
+        if ($forceHttps && !$isIpHost) {
             \URL::forceScheme('https');
         }
 
