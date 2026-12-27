@@ -24,6 +24,9 @@ class BusinessSettings extends Model
     {
         static::saved(function (BusinessSettings $model) {
             \Illuminate\Support\Facades\Cache::forget("bc_{$model->settings_type}_{$model->key_name}");
+            if (in_array($model->key_name, ['business_logo', 'business_favicon'], true)) {
+                \Illuminate\Support\Facades\Cache::forget("bs_image_{$model->key_name}_{$model->settings_type}");
+            }
             \Illuminate\Support\Facades\Cache::forget('bc_general_config_currency_code');
             \Illuminate\Support\Facades\Cache::forget('bc_business_information_currency_code');
             \Illuminate\Support\Facades\Cache::forget('bc_business_information_currency_symbol_position');
