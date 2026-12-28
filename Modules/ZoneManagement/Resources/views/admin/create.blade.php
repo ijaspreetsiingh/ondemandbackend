@@ -140,6 +140,19 @@
                                             </div>
 
                                             <div class="form-group mb-3">
+                                            <div class="form-check form-switch">
+                                                <input class="form-check-input" type="checkbox" role="switch"
+                                                       id="allow_multiple_providers_per_category"
+                                                       name="allow_multiple_providers_per_category" value="1"
+                                                       {{ old('allow_multiple_providers_per_category', $zone->allow_multiple_providers_per_category ?? false) ? 'checked' : '' }}>
+                                                <label class="form-check-label" for="allow_multiple_providers_per_category">
+                                                    {{ translate('Allow multiple active providers per category in this zone') }}
+                                                </label>
+                                            </div>
+                                            <small class="text-muted d-block mt-1">{{ translate('When enabled, customers can compare providers offering the same category. Existing assignments are preserved.') }}</small>
+                                        </div>
+
+                                        <div class="form-group mb-3">
                                                 <label class="input-label"
                                                        for="max_search_radius">{{translate('max_search_radius_km')}}</label>
                                                 <input type="number" name="max_search_radius"

@@ -278,6 +278,13 @@ class ProviderRegistrationRequestController extends Controller
             return collect();
         }
 
+        $multipleProvidersAllowed = \Modules\ZoneManagement\Entities\Zone::query()
+            ->whereKey($zoneId)
+            ->value('allow_multiple_providers_per_category');
+        if ($multipleProvidersAllowed) {
+            return collect();
+        }
+
         return $this->subscribedService
             ->where('zone_id', $zoneId)
             ->where(function ($query) use ($mainId, $subIds) {

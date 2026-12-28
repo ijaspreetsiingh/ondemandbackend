@@ -24,6 +24,7 @@ class Zone extends Model
         'is_active' => 'integer',
         'provider_search_radius' => 'float',
         'max_search_radius' => 'float',
+        'allow_multiple_providers_per_category' => 'boolean',
         'coordinates' => Polygon::class,
 
     ];
@@ -31,7 +32,8 @@ class Zone extends Model
     protected $fillable = [
         'coordinates',
         'provider_search_radius',
-        'max_search_radius'
+        'max_search_radius',
+        'allow_multiple_providers_per_category'
     ];
 
     public function scopeOfStatus($query, $status)

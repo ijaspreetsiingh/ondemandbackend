@@ -763,6 +763,13 @@ class ServiceController extends Controller
 
     private function variationMapper($services)
     {
+        $serviceModels = method_exists($services, 'getCollection')
+            ? $services->getCollection()
+            : $services;
+        if ($serviceModels instanceof \Illuminate\Database\Eloquent\Collection) {
+            $serviceModels->loadMissing('ownerProvider:id,company_name,logo');
+        }
+
         $services->map(function ($service) {
             $service['variations_app_format'] = self::variationsAppFormat($service);
             return $service;

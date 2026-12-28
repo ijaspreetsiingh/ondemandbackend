@@ -114,13 +114,23 @@ class ProviderController extends Controller
             ->withCount(['bookings as total_service_served' => function ($query) {
                 $query->where('booking_status', 'completed');
             }, 'subscribed_services'])
+            ->withCount(['subscribed_services as matching_category_subcategory_count' => function ($query) use ($request, $zoneId) {
+                if (!empty($zoneId)) {
+                    $query->where('zone_id', $zoneId);
+                }
+                $query->where('is_subscribed', 1)
+                    ->when($request->filled('category_ids'), function ($assignmentQuery) use ($request) {
+                        $assignmentQuery->whereIn('category_id', (array) $request->input('category_ids'));
+                    });
+            }])
             ->when($request->has('category_ids'), function ($query) use ($request) {
                 $query->whereHas('subscribed_services', function ($query) use ($request) {
                     $zoneId = Config::get('zone_id');
                     if (!empty($zoneId)) {
                         $query->where('zone_id', $zoneId);
                     }
-                    if ($request->has('category_ids')) $query->whereIn('category_id', $request['category_ids']);
+                    if ($request->has('category_ids')) $query->whereIn('category_id', (array) $request['category_ids']);
+                    $query->where('is_subscribed', 1);
                 });
             })
             ->when($request->has('rating'), function ($query) use ($request) {
@@ -253,6 +263,12 @@ class ProviderController extends Controller
 
         foreach ($subCategories as $item) {
             if ($item->services) {
+                foreach ($item->services as $service) {
+                    // Provider profile services are bookable in this provider's
+                    // context, including shared platform service records.
+                    $service->provider_id = $provider->id;
+                    $service->provider_name = $provider->company_name;
+                }
                 $item->services = self::variationMapper($item->services);
 
                 foreach ($item->services as $service) {
@@ -311,7 +327,8 @@ class ProviderController extends Controller
                 if (!empty($zoneId)) {
                     $query->where('zone_id', $zoneId);
                 }
-                $query->where('sub_category_id', $request['sub_category_id']);
+                $query->where('sub_category_id', $request['sub_category_id'])
+                    ->where('is_subscribed', 1);
             })
             ->where('service_availability', 1)
             ->when(business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values, function ($query) {
@@ -333,6 +350,13 @@ class ProviderController extends Controller
         }
 
         $eligibleProviders = $providers->whereIn('id', $eligibleProviderIds)->values();
+        $allowMultipleProviders = (bool) Zone::query()
+            ->whereKey($zoneId)
+            ->value('allow_multiple_providers_per_category');
+        if (!$allowMultipleProviders) {
+            $eligibleProviders = $eligibleProviders->take(1)->values();
+        }
+
         foreach ($eligibleProviders as $provider) {
             $limitStatus = provider_warning_amount_calculate(
                 $provider->owner->account->account_payable,
@@ -375,6 +399,7 @@ class ProviderController extends Controller
             'max_search_attempts' => (int) ($global->get('max_search_attempts')?->live_values ?? 5),
             'show_popup_on_location_change' => (bool) ($global->get('show_popup_on_location_change')?->live_values ?? 1),
             'zone_id' => $zone?->id,
+            'allow_multiple_providers_per_category' => (bool) ($zone?->allow_multiple_providers_per_category ?? false),
         ]), 200);
     }
 

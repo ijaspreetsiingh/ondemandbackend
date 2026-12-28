@@ -3257,8 +3257,14 @@ if (!function_exists('findNearestProviders')) {
      */
     function findNearestProviders($zoneId, $subCategoryId, array $excludeProviderIds = [], int $limit = 20, ?float $bookingLat = null, ?float $bookingLng = null)
     {
-        // First check: Zone + Sub Category ke liye assigned provider (single provider per zone per category)
-        $assignedProvider = Provider::query()
+        $multipleProvidersAllowed = (bool) \Modules\ZoneManagement\Entities\Zone::query()
+            ->whereKey($zoneId)
+            ->value('allow_multiple_providers_per_category');
+
+        // Single-provider zones keep their existing fast path. Multi-provider
+        // zones use the complete eligible query below so booking assignment can
+        // choose the nearest provider instead of silently locking onto the first.
+        $assignedProvider = $multipleProvidersAllowed ? null : Provider::query()
             ->where('zone_id', $zoneId)
             ->where('is_active', 1)
             ->where('is_approved', 1)

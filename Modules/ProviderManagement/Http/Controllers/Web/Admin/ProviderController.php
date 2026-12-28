@@ -599,8 +599,27 @@ class ProviderController extends Controller
             return null;
         }
 
+        $multipleProvidersAllowed = (bool) \Modules\ZoneManagement\Entities\Zone::query()
+            ->whereKey($zoneId)
+            ->value('allow_multiple_providers_per_category');
+        if ($multipleProvidersAllowed) {
+            return null;
+        }
+
         $completeMains = $this->normalizeUuidList($request->input('complete_main_category_ids'));
         $specificSubs = $this->normalizeUuidList($request->input('sub_category_ids'));
+
+        // OFF means one active provider for the whole main category, even when
+        // the two providers selected different child categories. Expand a
+        // specific-child request to its main category's full child set before
+        // checking ownership.
+        if (!empty($specificSubs)) {
+            $specificMainIds = $this->category->whereIn('id', $specificSubs)
+                ->whereNotNull('parent_id')
+                ->pluck('parent_id')
+                ->all();
+            $completeMains = array_values(array_unique(array_merge($completeMains, $specificMainIds)));
+        }
 
         if (empty($completeMains) && empty($specificSubs)) {
             return null;
@@ -648,7 +667,7 @@ class ProviderController extends Controller
             $ownerName = $owner?->contact_person_name ?: $owner?->company_name ?: translate('another provider');
             $subName = $takenSub->sub_category?->name ?: '';
 
-            return translate('This sub-category is already assigned to')
+            return translate('This category already has an active provider:')
                 . ' "' . $ownerName . '"'
                 . ($subName ? ' (' . $subName . ')' : '')
                 . ' ' . translate('in the same zone') . '.';
