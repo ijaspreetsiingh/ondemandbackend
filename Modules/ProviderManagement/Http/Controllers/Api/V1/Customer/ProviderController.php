@@ -322,6 +322,9 @@ class ProviderController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'sub_category_id' => 'required|string|exists:categories,id',
+            'service_id' => 'nullable|string',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
         ]);
         $zoneId = Config::get('zone_id');
         if ($validator->fails() || !$zoneId || !Zone::query()->whereKey($zoneId)->exists()) {
@@ -329,45 +332,118 @@ class ProviderController extends Controller
         }
 
         $subCategoryId = $request->input('sub_category_id');
+        $serviceFilterId = $request->input('service_id');
+        $familyFilterId = null;
+        if (!empty($serviceFilterId)) {
+            $requestedService = $this->service->withoutGlobalScope('provider_service_visibility')
+                ->select('id', 'parent_service_id')
+                ->find($serviceFilterId);
+            if ($requestedService) {
+                $familyFilterId = $requestedService->parent_service_id ?: $requestedService->id;
+            }
+        }
+
+        $searchLat = $request->input('latitude', $request->input('lat'));
+        $searchLng = $request->input('longitude', $request->input('lng'));
+        $hasGeoLocation = is_numeric($searchLat) && is_numeric($searchLng);
+
         $providers = $this->provider->ofStatus(1)->ofApproval(1)
             ->where('zone_id', $zoneId)
             ->where('service_availability', 1)
             ->when(business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values, function ($query) {
                 $query->where('is_suspended', 0);
             })
+            ->withCount(['bookings as total_service_served' => function ($query) {
+                $query->where('booking_status', 'completed');
+            }])
             ->whereHas('subscribed_services', function ($query) use ($zoneId, $subCategoryId) {
                 $query->where('zone_id', $zoneId)
                     ->where('sub_category_id', $subCategoryId)
                     ->where('is_subscribed', 1);
             })->get();
 
+        $priceZoneIds = array_values(array_filter(array_unique([$zoneId, global_zone_id()])));
         $offers = [];
         foreach ($providers as $provider) {
             if (!nextBookingEligibility($provider->id, $provider)) {
                 continue;
             }
+
+            $distance = null;
+            if ($hasGeoLocation) {
+                [$providerLat, $providerLng] = getProviderCoordinates($provider);
+                if ($providerLat !== null && $providerLng !== null) {
+                    $distance = round(calculateDistance((float) $searchLat, (float) $searchLng, $providerLat, $providerLng), 2);
+                }
+            }
+
             $query = $this->service->where('sub_category_id', $subCategoryId)
                 ->ofStatus(1)
+                ->whereHas('variations', function ($variationQuery) use ($priceZoneIds) {
+                    $variationQuery->withoutGlobalScope('zone_wise_data');
+                    if (!empty($priceZoneIds)) {
+                        $variationQuery->whereIn('zone_id', $priceZoneIds);
+                    }
+                    $variationQuery->where('price', '>', 0);
+                })
                 ->with(['variations', 'service_discount', 'category.category_discount']);
+
             $visibility = \Modules\ServiceManagement\Support\MarketplaceServiceVisibility::forProvider($provider);
             $visibility($query);
+
+            if ($familyFilterId !== null) {
+                $query->where(function ($familyQuery) use ($familyFilterId) {
+                    $familyQuery->where('services.id', $familyFilterId)
+                        ->orWhere('services.parent_service_id', $familyFilterId);
+                });
+            }
+
             foreach (self::variationMapper($query->get()) as $service) {
+                $variations = $service['variations_app_format']['zone_wise_variations'] ?? [];
+                $prices = array_values(array_filter(
+                    array_map(fn ($v) => isset($v['price']) ? (float) $v['price'] : 0, $variations),
+                    fn ($p) => $p > 0
+                ));
+                if (empty($prices)) {
+                    continue;
+                }
+
                 $serviceData = $service->toArray();
                 $serviceData['provider_id'] = $provider->id;
                 $serviceData['provider_name'] = $provider->company_name;
                 $offers[] = [
                     'family_id' => $service->parent_service_id ?: $service->id,
+                    'min_price' => min($prices),
                     'provider' => [
                         'id' => $provider->id,
                         'company_name' => $provider->company_name,
                         'logo_full_path' => $provider->logo_full_path,
-                        'avg_rating' => $provider->avg_rating,
-                        'rating_count' => $provider->rating_count,
+                        'avg_rating' => (float) ($provider->avg_rating ?? 0),
+                        'rating_count' => (int) ($provider->rating_count ?? 0),
+                        'service_availability' => (int) ($provider->service_availability ?? 0),
+                        'total_service_served' => (int) ($provider->total_service_served ?? 0),
+                        'distance' => $distance,
                     ],
                     'service' => $serviceData,
                 ];
             }
         }
+
+        usort($offers, function ($a, $b) use ($hasGeoLocation) {
+            if ($hasGeoLocation) {
+                $distA = $a['provider']['distance'] ?? PHP_FLOAT_MAX;
+                $distB = $b['provider']['distance'] ?? PHP_FLOAT_MAX;
+                if ($distA !== $distB) {
+                    return $distA <=> $distB;
+                }
+            }
+            $ratingCmp = ($b['provider']['avg_rating'] ?? 0) <=> ($a['provider']['avg_rating'] ?? 0);
+            if ($ratingCmp !== 0) {
+                return $ratingCmp;
+            }
+            return ($a['min_price'] ?? PHP_FLOAT_MAX) <=> ($b['min_price'] ?? PHP_FLOAT_MAX);
+        });
+
         return response()->json(response_formatter(DEFAULT_200, $offers), 200);
     }
 
@@ -384,6 +460,7 @@ class ProviderController extends Controller
         $zoneId = Config::get('zone_id');
 
         $providers = $this->provider->with(['owner'])
+            ->ofApproval(1)
             ->when(!empty($zoneId), function ($query) use ($zoneId) {
                 $query->where('zone_id', $zoneId);
             })
