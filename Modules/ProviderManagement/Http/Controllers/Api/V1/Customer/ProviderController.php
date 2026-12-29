@@ -329,7 +329,7 @@ class ProviderController extends Controller
         }
 
         $subCategoryId = $request->input('sub_category_id');
-        $providers = $this->provider->ofStatus(1)
+        $providers = $this->provider->ofStatus(1)->ofApproval(1)
             ->where('zone_id', $zoneId)
             ->where('service_availability', 1)
             ->when(business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values, function ($query) {

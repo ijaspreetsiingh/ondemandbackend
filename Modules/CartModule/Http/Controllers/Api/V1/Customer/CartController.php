@@ -82,11 +82,14 @@ class CartController extends Controller
         $marketplaceEnabled = $zoneId && \Modules\ZoneManagement\Entities\Zone::query()
             ->whereKey($zoneId)->value('allow_multiple_providers_per_category');
         if ($marketplaceEnabled && $request->filled('provider_id')) {
-            $provider = $this->provider->ofStatus(1)
+            $provider = $this->provider->ofStatus(1)->ofApproval(1)
                 ->where('zone_id', $zoneId)
                 ->where('service_availability', 1)
+                ->when(business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values, function ($query) {
+                    $query->where('is_suspended', 0);
+                })
                 ->find($request['provider_id']);
-            $subscribed = $provider && $provider->subscribed_services()
+            $subscribed = $provider && nextBookingEligibility($provider->id, $provider) && $provider->subscribed_services()
                 ->where('zone_id', $zoneId)
                 ->where('sub_category_id', $request['sub_category_id'])
                 ->where('category_id', $request['category_id'])
