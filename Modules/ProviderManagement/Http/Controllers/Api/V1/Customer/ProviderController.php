@@ -246,31 +246,7 @@ class ProviderController extends Controller
         // Resolve shared services and provider-owned copies for this provider.
         // The zone-wide visibility scope can otherwise hide a shared service
         // because a different provider has a copy in the same zone.
-        $providerServices = function ($query) use ($provider) {
-            $query->withoutGlobalScope('provider_service_visibility')
-                ->where(function ($visibility) use ($provider) {
-                    $visibility->where(function ($shared) use ($provider) {
-                        $shared->whereNull('services.provider_id')
-                            ->where(function ($exclusive) use ($provider) {
-                                $exclusive->where('services.is_single_provider', 0)
-                                    ->orWhereNull('services.single_provider_id')
-                                    ->orWhere('services.single_provider_id', $provider->id);
-                            })
-                            ->whereNotExists(function ($copies) use ($provider) {
-                                $copies->selectRaw('1')->from('services as copies')
-                                    ->whereColumn('copies.parent_service_id', 'services.id')
-                                    ->where('copies.provider_id', $provider->id)
-                                    ->where('copies.zone_id', $provider->zone_id)
-                                    ->where('copies.approval_status', 'approved')
-                                    ->whereNull('copies.deleted_at');
-                            });
-                    })->orWhere(function ($owned) use ($provider) {
-                        $owned->where('services.provider_id', $provider->id)
-                            ->where('services.zone_id', $provider->zone_id)
-                            ->where('services.approval_status', 'approved');
-                    });
-                });
-        };
+        $providerServices = $this->providerServicesVisibility($provider);
 
         $subCategories = $this->category->withoutGlobalScopes()
             ->with(['services' => function ($query) use ($providerServices) {
@@ -336,6 +312,92 @@ class ProviderController extends Controller
         ];
 
         return response()->json(response_formatter(DEFAULT_200, ['provider' => $provider, 'sub_categories' => $subCategories, 'reviews' => $review, 'rating' => $ratingInfo]), 200);
+    }
+
+    private function providerServicesVisibility(Provider $provider): \Closure
+    {
+        return function ($query) use ($provider) {
+            $query->withoutGlobalScope('provider_service_visibility')
+                ->where(function ($visibility) use ($provider) {
+                    $visibility->where(function ($shared) use ($provider) {
+                        $shared->whereNull('services.provider_id')
+                            ->where(function ($exclusive) use ($provider) {
+                                $exclusive->where('services.is_single_provider', 0)
+                                    ->orWhereNull('services.single_provider_id')
+                                    ->orWhere('services.single_provider_id', $provider->id);
+                            })
+                            ->whereNotExists(function ($copies) use ($provider) {
+                                $copies->selectRaw('1')->from('services as copies')
+                                    ->whereColumn('copies.parent_service_id', 'services.id')
+                                    ->where('copies.provider_id', $provider->id)
+                                    ->where('copies.zone_id', $provider->zone_id)
+                                    ->where('copies.approval_status', 'approved')
+                                    ->whereNull('copies.deleted_at');
+                            });
+                    })->orWhere(function ($owned) use ($provider) {
+                        $owned->where('services.provider_id', $provider->id)
+                            ->where('services.zone_id', $provider->zone_id)
+                            ->where('services.approval_status', 'approved');
+                    });
+                });
+        };
+    }
+
+    /**
+     * Service offers for one subcategory in the selected zone.
+     * Each service is returned with its actual provider context.
+     */
+    public function getMarketplaceOffers(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'sub_category_id' => 'required|string|exists:categories,id',
+        ]);
+        $zoneId = Config::get('zone_id');
+        if ($validator->fails() || !$zoneId || !Zone::query()->whereKey($zoneId)->exists()) {
+            return response()->json(response_formatter(DEFAULT_400), 400);
+        }
+
+        $subCategoryId = $request->input('sub_category_id');
+        $providers = $this->provider->ofStatus(1)
+            ->where('zone_id', $zoneId)
+            ->where('service_availability', 1)
+            ->when(business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values, function ($query) {
+                $query->where('is_suspended', 0);
+            })
+            ->whereHas('subscribed_services', function ($query) use ($zoneId, $subCategoryId) {
+                $query->where('zone_id', $zoneId)
+                    ->where('sub_category_id', $subCategoryId)
+                    ->where('is_subscribed', 1);
+            })->get();
+
+        $offers = [];
+        foreach ($providers as $provider) {
+            if (!nextBookingEligibility($provider->id, $provider)) {
+                continue;
+            }
+            $query = $this->service->where('sub_category_id', $subCategoryId)
+                ->ofStatus(1)
+                ->with(['variations', 'service_discount', 'category.category_discount']);
+            $visibility = $this->providerServicesVisibility($provider);
+            $visibility($query);
+            foreach (self::variationMapper($query->get()) as $service) {
+                $serviceData = $service->toArray();
+                $serviceData['provider_id'] = $provider->id;
+                $serviceData['provider_name'] = $provider->company_name;
+                $offers[] = [
+                    'family_id' => $service->parent_service_id ?: $service->id,
+                    'provider' => [
+                        'id' => $provider->id,
+                        'company_name' => $provider->company_name,
+                        'logo_full_path' => $provider->logo_full_path,
+                        'avg_rating' => $provider->avg_rating,
+                        'rating_count' => $provider->rating_count,
+                    ],
+                    'service' => $serviceData,
+                ];
+            }
+        }
+        return response()->json(response_formatter(DEFAULT_200, $offers), 200);
     }
 
     /**

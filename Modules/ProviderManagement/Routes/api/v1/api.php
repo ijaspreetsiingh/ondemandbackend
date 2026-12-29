@@ -117,6 +117,7 @@ Route::group(['prefix' => 'client', 'as' => 'customer.', 'namespace' => 'Api\V1\
         Route::post('index', [ProviderController::class, 'getProviderList']);
         Route::get('index-by-childgroup', [ProviderController::class, 'getProviderListBySubCategory']);
         Route::get('search-radius', [ProviderController::class, 'searchRadius']);
+        Route::get('marketplace-offers', [ProviderController::class, 'getMarketplaceOffers']);
     });
 
     Route::group(['prefix' => 'saved', 'as' => 'favorite.', 'middleware' => ['auth:api']], function () {
