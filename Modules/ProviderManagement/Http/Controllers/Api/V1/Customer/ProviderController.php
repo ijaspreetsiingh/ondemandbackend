@@ -246,7 +246,7 @@ class ProviderController extends Controller
         // Resolve shared services and provider-owned copies for this provider.
         // The zone-wide visibility scope can otherwise hide a shared service
         // because a different provider has a copy in the same zone.
-        $providerServices = $this->providerServicesVisibility($provider);
+        $providerServices = \Modules\ServiceManagement\Support\MarketplaceServiceVisibility::forProvider($provider);
 
         $subCategories = $this->category->withoutGlobalScopes()
             ->with(['services' => function ($query) use ($providerServices) {
@@ -314,35 +314,6 @@ class ProviderController extends Controller
         return response()->json(response_formatter(DEFAULT_200, ['provider' => $provider, 'sub_categories' => $subCategories, 'reviews' => $review, 'rating' => $ratingInfo]), 200);
     }
 
-    private function providerServicesVisibility(Provider $provider): \Closure
-    {
-        return function ($query) use ($provider) {
-            $query->withoutGlobalScope('provider_service_visibility')
-                ->where(function ($visibility) use ($provider) {
-                    $visibility->where(function ($shared) use ($provider) {
-                        $shared->whereNull('services.provider_id')
-                            ->where(function ($exclusive) use ($provider) {
-                                $exclusive->where('services.is_single_provider', 0)
-                                    ->orWhereNull('services.single_provider_id')
-                                    ->orWhere('services.single_provider_id', $provider->id);
-                            })
-                            ->whereNotExists(function ($copies) use ($provider) {
-                                $copies->selectRaw('1')->from('services as copies')
-                                    ->whereColumn('copies.parent_service_id', 'services.id')
-                                    ->where('copies.provider_id', $provider->id)
-                                    ->where('copies.zone_id', $provider->zone_id)
-                                    ->where('copies.approval_status', 'approved')
-                                    ->whereNull('copies.deleted_at');
-                            });
-                    })->orWhere(function ($owned) use ($provider) {
-                        $owned->where('services.provider_id', $provider->id)
-                            ->where('services.zone_id', $provider->zone_id)
-                            ->where('services.approval_status', 'approved');
-                    });
-                });
-        };
-    }
-
     /**
      * Service offers for one subcategory in the selected zone.
      * Each service is returned with its actual provider context.
@@ -378,7 +349,7 @@ class ProviderController extends Controller
             $query = $this->service->where('sub_category_id', $subCategoryId)
                 ->ofStatus(1)
                 ->with(['variations', 'service_discount', 'category.category_discount']);
-            $visibility = $this->providerServicesVisibility($provider);
+            $visibility = \Modules\ServiceManagement\Support\MarketplaceServiceVisibility::forProvider($provider);
             $visibility($query);
             foreach (self::variationMapper($query->get()) as $service) {
                 $serviceData = $service->toArray();

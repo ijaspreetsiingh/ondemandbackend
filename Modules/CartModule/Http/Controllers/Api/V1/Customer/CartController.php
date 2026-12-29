@@ -17,6 +17,7 @@ use Modules\PromotionManagement\Entities\Coupon;
 use Modules\ProviderManagement\Entities\Provider;
 use Modules\ServiceManagement\Entities\Service;
 use Modules\ServiceManagement\Entities\Variation;
+use Modules\ServiceManagement\Support\MarketplaceServiceVisibility;
 use Modules\UserManagement\Entities\Guest;
 use Modules\UserManagement\Entities\User;
 use Ramsey\Uuid\Uuid;
@@ -74,6 +75,34 @@ class CartController extends Controller
 
         $customerUserId = $this->customerUserId;
 
+        // Validate the selected offer before changing the cart. Shared services
+        // may have a provider-specific copy in this zone.
+        $marketplaceService = null;
+        $zoneId = Config::get('zone_id');
+        $marketplaceEnabled = $zoneId && \Modules\ZoneManagement\Entities\Zone::query()
+            ->whereKey($zoneId)->value('allow_multiple_providers_per_category');
+        if ($marketplaceEnabled && $request->filled('provider_id')) {
+            $provider = $this->provider->ofStatus(1)
+                ->where('zone_id', $zoneId)
+                ->where('service_availability', 1)
+                ->find($request['provider_id']);
+            $subscribed = $provider && $provider->subscribed_services()
+                ->where('zone_id', $zoneId)
+                ->where('sub_category_id', $request['sub_category_id'])
+                ->where('category_id', $request['category_id'])
+                ->where('is_subscribed', 1)->exists();
+            if ($subscribed) {
+                $query = $this->service->ofStatus(1)
+                    ->where('sub_category_id', $request['sub_category_id'])
+                    ->where('category_id', $request['category_id']);
+                MarketplaceServiceVisibility::forProvider($provider)($query);
+                $marketplaceService = $query->find($request['service_id']);
+            }
+            if (!$marketplaceService) {
+                return response()->json(response_formatter(BOOKING_ELIGIBILITY_FOR_BOOKING), 400);
+            }
+        }
+
         $this->addedToCartUpdate($customerUserId, $request['service_id'], !$this->isCustomerLoggedIn);
 
         if ($request['provider_id']){
@@ -87,7 +116,7 @@ class CartController extends Controller
         $variation = variation_for_zone($request['service_id'], $request['variant_key'], Config::get('zone_id'));
 
         if (isset($variation)) {
-            $service = $this->service->find($request['service_id']);
+            $service = $marketplaceService ?? $this->service->find($request['service_id']);
 
             $checkCart = $this->cart->where([
                 'service_id' => $request['service_id'],
