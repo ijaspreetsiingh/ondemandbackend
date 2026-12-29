@@ -239,11 +239,42 @@ class ProviderController extends Controller
         $subscribedSubCategoryIds = $this->subscribed_service
             ->ofStatus(1)
             ->where('provider_id', $provider->id)
+            ->where('zone_id', $provider->zone_id)
             ->pluck('sub_category_id')
             ->toArray();
 
+        // Resolve shared services and provider-owned copies for this provider.
+        // The zone-wide visibility scope can otherwise hide a shared service
+        // because a different provider has a copy in the same zone.
+        $providerServices = function ($query) use ($provider) {
+            $query->withoutGlobalScope('provider_service_visibility')
+                ->where(function ($visibility) use ($provider) {
+                    $visibility->where(function ($shared) use ($provider) {
+                        $shared->whereNull('services.provider_id')
+                            ->where(function ($exclusive) use ($provider) {
+                                $exclusive->where('services.is_single_provider', 0)
+                                    ->orWhereNull('services.single_provider_id')
+                                    ->orWhere('services.single_provider_id', $provider->id);
+                            })
+                            ->whereNotExists(function ($copies) use ($provider) {
+                                $copies->selectRaw('1')->from('services as copies')
+                                    ->whereColumn('copies.parent_service_id', 'services.id')
+                                    ->where('copies.provider_id', $provider->id)
+                                    ->where('copies.zone_id', $provider->zone_id)
+                                    ->where('copies.approval_status', 'approved')
+                                    ->whereNull('copies.deleted_at');
+                            });
+                    })->orWhere(function ($owned) use ($provider) {
+                        $owned->where('services.provider_id', $provider->id)
+                            ->where('services.zone_id', $provider->zone_id)
+                            ->where('services.approval_status', 'approved');
+                    });
+                });
+        };
+
         $subCategories = $this->category->withoutGlobalScopes()
-            ->with(['services' => function ($query) {
+            ->with(['services' => function ($query) use ($providerServices) {
+                $providerServices($query);
                 $query->ofStatus(1)
                     ->where(function ($query) {
                         $query->whereDoesntHave('service_discount')
@@ -255,7 +286,8 @@ class ProviderController extends Controller
                     })
                     ->with(['variations', 'service_discount', 'category.category_discount']);
             }])
-            ->whereHas('services', function ($query) {
+            ->whereHas('services', function ($query) use ($providerServices) {
+                $providerServices($query);
                 $query->ofStatus(1);
             })
             ->whereIn('id', $subscribedSubCategoryIds)
