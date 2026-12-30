@@ -960,6 +960,10 @@ class BookingController extends Controller
             if ($isZoneLead && (string) $provider->zone_id !== (string) $booking->zone_id) {
                 return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
             }
+            if ($isZoneLead && $booking->lead_target_provider_id
+                && (int) $booking->lead_target_provider_id !== (int) $provider->id) {
+                return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
+            }
             if ($isZoneLead && !SubscribedService::query()
                 ->where('provider_id', $provider->id)
                 ->where('sub_category_id', $booking->sub_category_id)
@@ -982,6 +986,10 @@ class BookingController extends Controller
             $claimed = DB::transaction(function () use ($bookingId, $request, $provider, $isZoneLead) {
                 $lockedBooking = Booking::query()->whereKey($bookingId)->lockForUpdate()->first();
                 if (!$lockedBooking || $lockedBooking->booking_status !== 'pending') {
+                    return false;
+                }
+                if ($isZoneLead && $lockedBooking->lead_target_provider_id
+                    && (int) $lockedBooking->lead_target_provider_id !== (int) $provider->id) {
                     return false;
                 }
                 if ($lockedBooking->provider_id && $lockedBooking->provider_id !== $provider->id) {

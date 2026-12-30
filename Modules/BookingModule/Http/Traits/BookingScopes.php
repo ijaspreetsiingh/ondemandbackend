@@ -135,6 +135,10 @@ trait BookingScopes
                             $eligibilityQuery->where('is_zone_lead', 0)
                                 ->orWhere(function ($leadQuery) use ($providerId) {
                                     $leadQuery->where('is_zone_lead', 1)
+                                        ->where(function ($targetQuery) use ($providerId) {
+                                            $targetQuery->whereNull('lead_target_provider_id')
+                                                ->orWhere('lead_target_provider_id', $providerId);
+                                        })
                                         ->whereDoesntHave('detail', function ($detailQuery) use ($providerId) {
                                             $detailQuery->whereHas('service', function ($serviceQuery) use ($providerId) {
                                                 $serviceQuery->whereNotNull('provider_id')->where('provider_id', '!=', $providerId);
@@ -188,7 +192,11 @@ trait BookingScopes
                     ->where(function ($eligibilityQuery) use ($providerId) {
                         $eligibilityQuery->where('is_zone_lead', 0)
                             ->orWhere(function ($leadQuery) use ($providerId) {
-                                $leadQuery->where('is_zone_lead', 1)
+                                    $leadQuery->where('is_zone_lead', 1)
+                                        ->where(function ($targetQuery) use ($providerId) {
+                                            $targetQuery->whereNull('lead_target_provider_id')
+                                                ->orWhere('lead_target_provider_id', $providerId);
+                                        })
                                     ->whereDoesntHave('detail', function ($detailQuery) use ($providerId) {
                                         $detailQuery->whereHas('service', function ($serviceQuery) use ($providerId) {
                                             $serviceQuery->whereNotNull('provider_id')->where('provider_id', '!=', $providerId);

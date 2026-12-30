@@ -249,6 +249,7 @@ trait BookingTrait
                 $booking->provider_id = $bookingLeadsEnabled ? null : $cartData->first()->provider_id;
                 $booking->assignment_mode = $bookingLeadsEnabled ? 'zone_pending' : null;
                 $booking->is_zone_lead = $bookingLeadsEnabled;
+                $booking->lead_target_provider_id = $bookingLeadsEnabled ? $cartData->first()->provider_id : null;
                 $booking->category_id = $cartData->first()->category_id;
                 $booking->sub_category_id = $subCategory;
                 $booking->zone_id = $zoneId;
@@ -419,6 +420,10 @@ trait BookingTrait
                             }
 
                             foreach ($providers as $provider) {
+                                if ($bookingLeadsEnabled && $booking->lead_target_provider_id
+                                    && (int) $booking->lead_target_provider_id !== (int) $provider->id) {
+                                    continue;
+                                }
                                 if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
                                     continue;
                                 }
@@ -467,6 +472,10 @@ trait BookingTrait
                         }
 
                         foreach ($providers as $provider) {
+                            if ($bookingLeadsEnabled && $booking->lead_target_provider_id
+                                && (int) $booking->lead_target_provider_id !== (int) $provider->id) {
+                                continue;
+                            }
                             if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
                                 continue;
                             }
@@ -623,6 +632,7 @@ trait BookingTrait
                 $booking->provider_id = $repeatProviderId;
                 $booking->assignment_mode = $bookingLeadsEnabled ? 'zone_pending' : null;
                 $booking->is_zone_lead = $bookingLeadsEnabled;
+                $booking->lead_target_provider_id = $bookingLeadsEnabled ? $cartData->first()->provider_id : null;
                 $booking->category_id = $cartData->first()->category_id;
                 $booking->sub_category_id = $subCategory;
                 $booking->zone_id = $zoneId;
@@ -777,6 +787,10 @@ trait BookingTrait
                             }
 
                             foreach ($providers as $provider) {
+                                if ($bookingLeadsEnabled && $booking->lead_target_provider_id
+                                    && (int) $booking->lead_target_provider_id !== (int) $provider->id) {
+                                    continue;
+                                }
                                 if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
                                     continue;
                                 }

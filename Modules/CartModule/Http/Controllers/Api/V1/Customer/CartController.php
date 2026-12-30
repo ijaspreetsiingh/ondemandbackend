@@ -79,8 +79,8 @@ class CartController extends Controller
         // may have a provider-specific copy in this zone.
         $marketplaceService = null;
         $zoneId = Config::get('zone_id');
-        $marketplaceEnabled = $zoneId && \Modules\ZoneManagement\Entities\Zone::query()
-            ->whereKey($zoneId)->value('allow_multiple_providers_per_category');
+        $zone = $zoneId ? \Modules\ZoneManagement\Entities\Zone::query()->find($zoneId) : null;
+        $marketplaceEnabled = (bool) ($zone?->allow_multiple_providers_per_category || $zone?->booking_leads_enabled);
         if ($marketplaceEnabled && $request->filled('provider_id')) {
             $provider = $this->provider->ofStatus(1)->ofApproval(1)
                 ->where('zone_id', $zoneId)
