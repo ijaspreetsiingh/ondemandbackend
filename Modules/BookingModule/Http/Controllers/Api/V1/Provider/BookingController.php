@@ -196,6 +196,9 @@ class BookingController extends Controller
             ->withPath('');
 
         foreach ($bookings as $booking) {
+            $booking['is_booking_lead'] = (bool) $booking->is_zone_lead
+                && $booking->booking_status === 'pending'
+                && empty($booking->provider_id);
             if ($booking->repeat->isNotEmpty()) {
                 $sortedRepeats = $booking->repeat->sortBy(function ($repeat) {
                     $parts = explode('-', $repeat->readable_id);
@@ -940,42 +943,89 @@ class BookingController extends Controller
                 return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
             }
 
+            $isZoneLead = (bool) $booking->is_zone_lead;
+            if ($isZoneLead && (!$provider->is_active || !$provider->is_approved || !$provider->service_availability)) {
+                return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
+            }
+            if ($isZoneLead && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
+                return response()->json(response_formatter(DEFAULT_400, null, [
+                    'payment_method' => ['Your provider payment settings do not allow Pay After Service.'],
+                ]), 400);
+            }
+            if ($isZoneLead && $booking->provider_id == $provider->id
+                && $booking->booking_status === 'pending'
+                && $booking->assignment_mode !== 'zone_pending') {
+                return response()->json(response_formatter(BOOKING_STATUS_UPDATE_SUCCESS_200), 200);
+            }
+            if ($isZoneLead && (string) $provider->zone_id !== (string) $booking->zone_id) {
+                return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
+            }
+            if ($isZoneLead && !SubscribedService::query()
+                ->where('provider_id', $provider->id)
+                ->where('sub_category_id', $booking->sub_category_id)
+                ->where('is_subscribed', 1)
+                ->exists()) {
+                return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
+            }
+            if ($isZoneLead && BookingDetail::query()->where('booking_id', $booking->id)
+                ->whereHas('service', function ($serviceQuery) use ($provider) {
+                    $serviceQuery->whereNotNull('provider_id')->where('provider_id', '!=', $provider->id);
+                })->exists()) {
+                return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
+            }
+
             $nextBookingEligibility = nextBookingEligibility($provider->id);
             if (!$nextBookingEligibility) {
                 return response()->json(response_formatter(BOOKING_LIMIT_END), 200);
             }
 
-            $booking->provider_id = $request->user()->provider->id;
-            $booking->booking_status = 'accepted';
-            // auto-assign flow: is provider ne accept kiya — timer close karo, deadline hatao
-            if ($booking->auto_assigned) {
-                $booking->assigned_provider_id = $provider->id;
-                $booking->auto_assign_expires_at = null;
-            }
+            $claimed = DB::transaction(function () use ($bookingId, $request, $provider, $isZoneLead) {
+                $lockedBooking = Booking::query()->whereKey($bookingId)->lockForUpdate()->first();
+                if (!$lockedBooking || $lockedBooking->booking_status !== 'pending') {
+                    return false;
+                }
+                if ($lockedBooking->provider_id && $lockedBooking->provider_id !== $provider->id) {
+                    return false;
+                }
+                if ($lockedBooking->auto_assigned && $lockedBooking->assigned_provider_id
+                    && $lockedBooking->assigned_provider_id !== $provider->id) {
+                    return false;
+                }
 
-            $bookingStatusHistory = $this->bookingStatusHistory;
-            $bookingStatusHistory->booking_id = $bookingId;
-            $bookingStatusHistory->changed_by = $request->user()->id;
-            $bookingStatusHistory->booking_status = 'accepted';
+                $lockedBooking->provider_id = $provider->id;
+                if (!$isZoneLead) {
+                    $lockedBooking->booking_status = 'accepted';
+                }
+                if ($lockedBooking->auto_assigned && !$isZoneLead) {
+                    $lockedBooking->assigned_provider_id = $provider->id;
+                    $lockedBooking->auto_assign_expires_at = null;
+                }
+                $lockedBooking->save();
 
-            DB::transaction(function () use ($bookingStatusHistory, $booking, $request, $provider) {
-                $booking->save();
-                $bookingStatusHistory->save();
+                if (!$isZoneLead) {
+                    $bookingStatusHistory = new BookingStatusHistory();
+                    $bookingStatusHistory->booking_id = $bookingId;
+                    $bookingStatusHistory->changed_by = $request->user()->id;
+                    $bookingStatusHistory->booking_status = 'accepted';
+                    $bookingStatusHistory->save();
+                }
 
-                if ($booking->auto_assigned) {
-                    ProviderBookingTimer::where('booking_id', $booking->id)
+                if ($lockedBooking->auto_assigned) {
+                    ProviderBookingTimer::where('booking_id', $lockedBooking->id)
                         ->where('provider_id', $provider->id)
                         ->where('status', 'pending')
                         ->update(['status' => 'accepted']);
                 }
 
-                if ($booking->repeat->isNotEmpty()) {
-                    foreach ($booking->repeat as $repeat) {
-                        $repeat->provider_id = $request->user()->provider->id;
+                foreach ($lockedBooking->repeat as $repeat) {
+                    $repeat->provider_id = $provider->id;
+                    if (!$isZoneLead) {
                         $repeat->booking_status = 'accepted';
-                        $repeat->save();
+                    }
+                    $repeat->save();
 
-                        $repeatBookingStatusHistory = new $this->bookingStatusHistory;
+                    if (!$isZoneLead) {
+                        $repeatBookingStatusHistory = new BookingStatusHistory();
                         $repeatBookingStatusHistory->booking_id = 0;
                         $repeatBookingStatusHistory->booking_repeat_id = $repeat->id;
                         $repeatBookingStatusHistory->changed_by = $request->user()->id;
@@ -983,7 +1033,19 @@ class BookingController extends Controller
                         $repeatBookingStatusHistory->save();
                     }
                 }
+                return $isZoneLead ? 'lead_claimed' : 'accepted';
             });
+
+            if (!$claimed) {
+                return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
+            }
+
+            if ($claimed === 'lead_claimed') {
+                $claimedBooking = Booking::find($bookingId);
+                if ($claimedBooking) {
+                    startWithinProviderAssignment($claimedBooking);
+                }
+            }
 
             return response()->json(response_formatter(BOOKING_STATUS_UPDATE_SUCCESS_200), 200);
         }

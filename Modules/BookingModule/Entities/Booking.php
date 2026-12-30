@@ -50,6 +50,7 @@ class Booking extends Model
         'start_otp_generated_at' => 'datetime',
         'serviceman_reached_at' => 'datetime',
         'is_re_service' => 'integer',
+        'is_zone_lead' => 'boolean',
         'total_referral_discount_amount' => 'float',
     ];
 
@@ -91,6 +92,7 @@ class Booking extends Model
         'assigned_provider_id',
         'serviceman_assign_expires_at',
         'assignment_mode',
+        'is_zone_lead',
         'start_otp',
         'start_otp_generated_at',
         'serviceman_reached_at',

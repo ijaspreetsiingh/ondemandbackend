@@ -25,6 +25,7 @@ class Zone extends Model
         'provider_search_radius' => 'float',
         'max_search_radius' => 'float',
         'allow_multiple_providers_per_category' => 'boolean',
+        'booking_leads_enabled' => 'boolean',
         'coordinates' => Polygon::class,
 
     ];
@@ -33,7 +34,8 @@ class Zone extends Model
         'coordinates',
         'provider_search_radius',
         'max_search_radius',
-        'allow_multiple_providers_per_category'
+        'allow_multiple_providers_per_category',
+        'booking_leads_enabled'
     ];
 
     public function scopeOfStatus($query, $status)

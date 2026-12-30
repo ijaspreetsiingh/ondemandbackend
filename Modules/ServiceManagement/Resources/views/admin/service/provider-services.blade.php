@@ -108,14 +108,24 @@
                                                         <div>{{translate('Short description')}}:
                                                             <b>{{\Illuminate\Support\Str::limit($prev['short_description'] ?? '-', 50)}}</b>
                                                         </div>
-                                                        @foreach(($svc->variations ?? collect()) as $variation)
-                                                            <div>
-                                                                {{$variation->variant}}:
-                                                                <b>{{isset($prevPrices[$variation->variant_key]) ? currency_symbol().number_format((float)$prevPrices[$variation->variant_key], 2) : '-'}}</b>
-                                                                <span class="text-muted">-></span>
-                                                                <b class="text-success">{{currency_symbol()}}{{number_format($variation->price, 2)}}</b>
-                                                            </div>
-                                                        @endforeach
+                                                        <div>{{translate('Full description')}}:
+                                                            <b>{{\Illuminate\Support\Str::limit($prev['description'] ?? '-', 80)}}</b>
+                                                            <span class="text-muted">-></span>
+                                                            <b class="text-success">{{\Illuminate\Support\Str::limit($svc->description ?? '-', 80)}}</b>
+                                                        </div>
+                                                        @if(!empty($prev['variants']))
+                                                            @foreach($prev['variants'] as $previousVariant)
+                                                                <div>{{translate('Previous')}} {{$previousVariant['variant'] ?? translate('Package')}}:
+                                                                    <b>{{currency_symbol()}}{{number_format((float)($previousVariant['price'] ?? 0), 2)}}</b>
+                                                                </div>
+                                                            @endforeach
+                                                        @else
+                                                            @foreach(($svc->variations ?? collect()) as $variation)
+                                                                <div>{{$variation->variant}}:
+                                                                    <b>{{isset($prevPrices[$variation->variant_key]) ? currency_symbol().number_format((float)$prevPrices[$variation->variant_key], 2) : '-'}}</b>
+                                                                </div>
+                                                            @endforeach
+                                                        @endif
                                                     </td>
                                                 @endif
                                                 <td>

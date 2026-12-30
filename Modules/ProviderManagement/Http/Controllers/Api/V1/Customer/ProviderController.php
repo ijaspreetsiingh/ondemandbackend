@@ -542,6 +542,7 @@ class ProviderController extends Controller
             'show_popup_on_location_change' => (bool) ($global->get('show_popup_on_location_change')?->live_values ?? 1),
             'zone_id' => $zone?->id,
             'allow_multiple_providers_per_category' => (bool) ($zone?->allow_multiple_providers_per_category ?? false),
+            'booking_leads_enabled' => (bool) ($zone?->booking_leads_enabled ?? false),
         ]), 200);
     }
 

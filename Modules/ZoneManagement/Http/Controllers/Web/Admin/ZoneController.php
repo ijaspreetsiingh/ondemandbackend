@@ -127,6 +127,7 @@ class ZoneController extends Controller
             'provider_search_radius' => 'required|numeric|min:1|max:100',
             'max_search_radius' => 'required|numeric|min:1|max:100|gte:provider_search_radius',
             'allow_multiple_providers_per_category' => 'nullable|boolean',
+            'booking_leads_enabled' => 'nullable|boolean',
         ],
         [
             'name.0.required' => translate('default_name_is_required'),
@@ -149,6 +150,7 @@ class ZoneController extends Controller
             $zone->provider_search_radius = $request->provider_search_radius;
             $zone->max_search_radius = $request->max_search_radius;
             $zone->allow_multiple_providers_per_category = $request->boolean('allow_multiple_providers_per_category');
+            $zone->booking_leads_enabled = $request->boolean('booking_leads_enabled');
             $zone->save();
 
             $defaultLang = str_replace('_', '-', app()->getLocale());
@@ -271,6 +273,7 @@ class ZoneController extends Controller
             'provider_search_radius' => 'required|numeric|min:1|max:100',
             'max_search_radius' => 'required|numeric|min:1|max:100|gte:provider_search_radius',
             'allow_multiple_providers_per_category' => 'nullable|boolean',
+            'booking_leads_enabled' => 'nullable|boolean',
         ],
         [
             'name.0.required' => translate('default_name_is_required'),
@@ -298,6 +301,7 @@ class ZoneController extends Controller
         $zone->provider_search_radius = $request->provider_search_radius;
         $zone->max_search_radius = $request->max_search_radius;
         $zone->allow_multiple_providers_per_category = $request->boolean('allow_multiple_providers_per_category');
+        $zone->booking_leads_enabled = $request->boolean('booking_leads_enabled');
         $zone->save();
 
         $defaultLang = str_replace('_', '-', app()->getLocale());

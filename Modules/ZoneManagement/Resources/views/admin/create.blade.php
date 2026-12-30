@@ -153,6 +153,18 @@
                                         </div>
 
                                         <div class="form-group mb-3">
+                                            <div class="form-check form-switch">
+                                                <input class="form-check-input" type="checkbox" role="switch"
+                                                       id="booking_leads_enabled" name="booking_leads_enabled" value="1"
+                                                       {{ old('booking_leads_enabled', false) ? 'checked' : '' }}>
+                                                <label class="form-check-label" for="booking_leads_enabled">
+                                                    {{ translate('Enable provider booking leads in this zone') }}
+                                                </label>
+                                            </div>
+                                            <small class="text-muted d-block mt-1">{{ translate('Eligible providers in this zone can claim a request. The first provider to accept owns the booking and can assign a serviceman.') }}</small>
+                                        </div>
+
+                                        <div class="form-group mb-3">
                                                 <label class="input-label"
                                                        for="max_search_radius">{{translate('max_search_radius_km')}}</label>
                                                 <input type="number" name="max_search_radius"

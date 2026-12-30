@@ -18,11 +18,31 @@ const UI = (() => {
     return t.content.firstElementChild;
   };
 
-  const FALLBACK_IMG = '/landing/images/logo-black.png';
+  const FALLBACK_IMG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 90'%3E%3Crect width='120' height='90' fill='%23f1f5f9'/%3E%3Cg fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='38' y='24' width='44' height='42' rx='6'/%3E%3Ccircle cx='51' cy='38' r='4'/%3E%3Cpath d='m38 56 12-12 9 9 7-7 16 14'/%3E%3C/g%3E%3C/svg%3E";
+  const FALLBACK_AVATAR = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23e2e8f0'/%3E%3Cg fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 28h28l-2-10H20z'/%3E%3Cpath d='M21 28v18h22V28'/%3E%3Cpath d='M28 46v-9h8v9'/%3E%3C/g%3E%3C/svg%3E";
 
-  const imgSrc = (src, fallback) => (!src || src === '/' || /^https?:\/\/[^/]+\/?$/.test(src))
+  const imgSrc = (src, fallback) => (!src || src === '/' || /^https?:\/\/[^/]+\/?$/.test(String(src)))
     ? (fallback || FALLBACK_IMG)
     : src;
+
+  function applyBrandAssets(cfg = {}) {
+    const name = (cfg && cfg.business_name) || 'Home Services';
+    const fav = (cfg && cfg.favicon_full_path) || '';
+    const logo = (cfg && cfg.logo_full_path) || '';
+    if (fav) {
+      const iconEl = document.getElementById('site-favicon');
+      if (iconEl) iconEl.href = fav;
+      const touchEl = document.getElementById('site-touch-icon');
+      if (touchEl) touchEl.href = fav;
+    }
+    const bootBrand = document.getElementById('boot-brand');
+    if (bootBrand && logo) {
+      bootBrand.innerHTML = `<img src="${esc(logo)}" alt="${esc(name)}" class="boot-logo">`;
+    }
+    if (name && !document.title.includes(name)) {
+      document.title = name;
+    }
+  }
 
   /* ---------- formatting ---------- */
   const money = (n) => API.money(n);
@@ -278,7 +298,7 @@ const UI = (() => {
     return mins + ' mins';
   }
 
-  function serviceCard(s, { compact = false } = {}) {
+  function serviceCard(s, { compact = false, providerCount = 0 } = {}) {
     const price = priceOf(s);
     const old = oldPriceOf(s);
     const hasDiscount = old > price + 0.01;
@@ -287,10 +307,11 @@ const UI = (() => {
     const count = Number(s.rating_count ?? s.total_rating ?? 0) || 0;
     const bookings = Number(s.order_count ?? s.bookings_count ?? 0) || 0;
     const minutes = durationOf(s);
+    const multiCount = Number(providerCount) || (s.sub_category_id ? API.marketplace.countForSubcategory(s.sub_category_id) : 0);
 
     const meta = [];
     if (rating) {
-      meta.push(`${icon('star', 11)} <b>${rating.toFixed(2)}</b>${count ? ` (${compactNumber(count)})` : ''}`);
+      meta.push(`${icon('star', 11)} <b>${rating.toFixed(1)}</b>${count ? ` (${compactNumber(count)})` : ''}`);
     } else {
       meta.push('<span>New</span>');
     }
@@ -302,8 +323,9 @@ const UI = (() => {
         <img src="${esc(imgSrc(s.thumbnail_full_path || s.cover_image_full_path))}" alt="${esc(s.name)}" loading="lazy"
              onerror="this.onerror=null;this.src='${FALLBACK_IMG}'">
         ${hasDiscount ? `<span class="scard__badge">${pct}% off</span>` : ''}
+        ${multiCount > 1 ? `<span class="scard__procount">${multiCount} pros</span>` : ''}
         ${s.is_favorite ? `<span class="scard__fav">${icon('heart', 14)}</span>` : ''}
-        <span class="scard__add">Book</span>
+        <span class="scard__add">${multiCount > 1 ? 'Compare' : 'Book'}</span>
       </div>
       <div class="scard__body">
         <h4>${esc(s.name)}</h4>
@@ -317,34 +339,71 @@ const UI = (() => {
     </a>`;
   }
 
-  function categoryCard(c, { picker = true } = {}) {
+  function categoryCard(c, { picker = true, providerCount } = {}) {
     const img = c.image_full_path || c.thumbnailFullPath || c.image || '';
     const mins = durationOf(c);
+    const pros = providerCount !== undefined ? Number(providerCount) : API.marketplace.countForCategory(c.id);
     const inner = `
       <span class="cat__img">
         <img src="${esc(imgSrc(img))}" alt="" loading="lazy"
           onerror="this.onerror=null;this.src='${FALLBACK_IMG}'">
+        ${pros > 0 ? `<span class="cat__pro">${pros} ${pros === 1 ? 'pro' : 'pros'}</span>` : ''}
         ${mins ? `<span class="cat__pill">${esc(mins)}</span>` : ''}
       </span>
       <span class="cat__name">${esc(c.name)}</span>`;
     if (!picker) return `<a class="cat" href="#/category/${esc(c.slug)}">${inner}</a>`;
-    return `<button type="button" class="cat" data-cat-slug="${esc(c.slug)}" data-cat-name="${esc(c.name)}"
+    return `<button type="button" class="cat" data-cat-id="${esc(c.id || '')}" data-cat-slug="${esc(c.slug)}" data-cat-name="${esc(c.name)}"
       aria-haspopup="dialog">${inner}</button>`;
   }
 
   /* subcategory tile used in the category sheet and on the category page */
-  function subcatCard(s, { active = false } = {}) {
+  function subcatCard(s, { active = false, providerCount } = {}) {
     const img = s.image_full_path || s.thumbnailFullPath || s.image || '';
     const mins = durationOf(s);
-    return `<button type="button" class="subcat ${active ? 'is-on' : ''}" data-sub-slug="${esc(s.slug)}"
+    const pros = providerCount !== undefined ? Number(providerCount) : API.marketplace.countForSubcategory(s.id);
+    return `<button type="button" class="subcat ${active ? 'is-on' : ''}" data-sub-id="${esc(s.id || '')}" data-sub-slug="${esc(s.slug)}"
       aria-pressed="${active ? 'true' : 'false'}">
       <span class="subcat__img">
         <img src="${esc(imgSrc(img))}" alt="" loading="lazy"
           onerror="this.onerror=null;this.src='${FALLBACK_IMG}'">
+        ${pros > 0 ? `<span class="cat__pro">${pros} ${pros === 1 ? 'pro' : 'pros'}</span>` : ''}
         ${mins ? `<span class="subcat__pill">${esc(mins)}</span>` : ''}
       </span>
       <span class="subcat__name">${esc(s.name)}</span>
     </button>`;
+  }
+
+  function providerCard(p, { categoryId = '', subcategoryId = '' } = {}) {
+    const logo = p.logo_full_path || '';
+    const rating = Number(p.avg_rating) || 0;
+    const ratingCount = Number(p.rating_count) || 0;
+    const distance = p.distance !== null && p.distance !== undefined && p.distance !== '' ? Number(p.distance) : null;
+    const jobs = Number(p.total_service_served) || 0;
+    const available = String(p.service_availability ?? '1') === '1';
+    const qs = [];
+    if (categoryId) qs.push('cat=' + encodeURIComponent(categoryId));
+    if (subcategoryId) qs.push('sub=' + encodeURIComponent(subcategoryId));
+    const href = '#/provider/' + encodeURIComponent(p.id) + (qs.length ? '?' + qs.join('&') : '');
+
+    return `<a class="pcard" href="${href}">
+      <div class="pcard__head">
+        <img class="pcard__logo" src="${esc(imgSrc(logo, FALLBACK_AVATAR))}" alt="${esc(p.company_name || 'Provider')}" loading="lazy"
+          onerror="this.onerror=null;this.src='${FALLBACK_AVATAR}'">
+        ${available ? `<span class="pcard__status"><i></i>Open</span>` : `<span class="pcard__status is-off"><i></i>Away</span>`}
+      </div>
+      <div class="pcard__body">
+        <h4>${esc(p.company_name || 'Provider')}</h4>
+        <div class="pcard__meta">
+          ${ratingCount > 0 ? `<span class="pcard__rate">${icon('star', 12)} <b>${rating.toFixed(1)}</b> (${ratingCount})</span>` : `<span class="pcard__new">New pro</span>`}
+          ${distance !== null && Number.isFinite(distance) ? `<span>${distance.toFixed(1)} km</span>` : ''}
+          ${jobs > 0 ? `<span>${jobs} jobs</span>` : ''}
+        </div>
+      </div>
+      <div class="pcard__foot">
+        <span>View services</span>
+        ${icon('arrowRight', 14)}
+      </div>
+    </a>`;
   }
 
   function sectionHead(title, subtitle, moreHref, moreLabel = 'See all') {
@@ -439,10 +498,10 @@ const UI = (() => {
   return {
     $, $$, esc, el, icon, toast, openSheet, closeSheet, confirmDialog,
     skeletonRows, skeletonCards, empty, errorState,
-    money, fmtDate, fmtDay, fmtTime, nl2br, titleCase, initials, imgSrc,
+    money, fmtDate, fmtDay, fmtTime, nl2br, titleCase, initials, imgSrc, applyBrandAssets,
     variantsOf, priceOf, oldPriceOf, ratingOf, stars, ratingInline, statusPill, STATUS_LABELS,
-    serviceCard, categoryCard, subcatCard, sectionHead, hscrollSection, field, qtyStepper, bindStepper,
-    pagination, mapLink, copyText, scrollToTop, FALLBACK_IMG,
+    serviceCard, categoryCard, subcatCard, providerCard, sectionHead, hscrollSection, field, qtyStepper, bindStepper,
+    pagination, mapLink, copyText, scrollToTop, FALLBACK_IMG, FALLBACK_AVATAR,
   };
 })();
 

@@ -3,33 +3,67 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>Jass Booking — Book Trusted Home Service Professionals</title>
-  <meta name="description" content="Book verified professionals for cleaning, plumbing, electrical, carpentry, painting, AC repair and more — upfront prices, trusted local experts, in minutes.">
-  <meta name="theme-color" content="#0c4a4f">
-  <link rel="icon" type="image/png" href="/landing/images/favicon.png">
+  <title>Home Services — Book Trusted Local Professionals</title>
+  <meta name="description" content="Book verified local professionals for cleaning, plumbing, electrical, carpentry, painting, AC repair and more — transparent prices and real-time booking.">
+  <meta name="theme-color" content="#0f172a">
+  <link id="site-favicon" rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M9 21V13l7-5 7 5v8a1 1 0 0 1-1 1h-4v-5h-4v5h-4a1 1 0 0 1-1-1z' fill='%23ffffff'/%3E%3C/svg%3E">
+  <link id="site-touch-icon" rel="apple-touch-icon" href="">
   <script>
-    /* apply the saved colour theme before first paint */
+    /* Apply saved theme + cached admin brand (logo, favicon, name) before first paint */
     try {
       if (localStorage.getItem('jb.theme') === 'dark') {
         document.documentElement.setAttribute('data-theme', 'dark');
+        document.documentElement.style.colorScheme = 'dark';
+      }
+      var cachedCfgRaw = localStorage.getItem('jb.config');
+      if (cachedCfgRaw) {
+        var cachedCfg = JSON.parse(cachedCfgRaw);
+        if (cachedCfg && cachedCfg.business_name) {
+          document.title = cachedCfg.business_name;
+        }
+        if (cachedCfg && cachedCfg.favicon_full_path) {
+          var fav = document.getElementById('site-favicon');
+          if (fav) fav.href = cachedCfg.favicon_full_path;
+          var touch = document.getElementById('site-touch-icon');
+          if (touch) touch.href = cachedCfg.favicon_full_path;
+        }
       }
     } catch (e) {}
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/web-app/styles.css">
-  <link rel="stylesheet" href="/web-app/theme.css">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/web-app/styles.css?v=20261229b">
+  <link rel="stylesheet" href="/web-app/theme.css?v=20261229b">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" referrerpolicy="no-referrer" />
 </head>
 <body>
-  <!-- Splash while the configuration loads -->
+  <!-- Splash while configuration & admin logo load -->
   <div id="boot" class="boot">
     <div class="boot-inner">
-      <img src="/landing/images/logo-black.png" alt="Jass Booking" class="boot-logo">
+      <div id="boot-brand" class="boot-brand"></div>
       <div class="boot-loader" aria-label="Loading"></div>
     </div>
   </div>
+  <script>
+    try {
+      var raw = localStorage.getItem('jb.config');
+      var cfg = raw ? JSON.parse(raw) : null;
+      var box = document.getElementById('boot-brand');
+      if (box && cfg && cfg.logo_full_path) {
+        var img = document.createElement('img');
+        img.src = cfg.logo_full_path;
+        img.alt = cfg.business_name || '';
+        img.className = 'boot-logo';
+        box.appendChild(img);
+      } else if (box && cfg && cfg.business_name) {
+        var t = document.createElement('div');
+        t.className = 'boot-wordmark';
+        t.textContent = cfg.business_name;
+        box.appendChild(t);
+      }
+    } catch (e) {}
+  </script>
 
   <div id="app" class="app" hidden>
     <header class="topbar" id="topbar"></header>
@@ -47,12 +81,12 @@
   </div>
 
   <script>window.WEB_APP_API_BASE = '';</script>
-  <script src="/web-app/js/api.js"></script>
-  <script src="/web-app/js/ui.js"></script>
-  <script src="/web-app/js/views-shop.js"></script>
-  <script src="/web-app/js/views-booking.js"></script>
-  <script src="/web-app/js/views-account.js"></script>
-  <script src="/web-app/js/app.js"></script>
+  <script src="/web-app/js/api.js?v=20261229b"></script>
+  <script src="/web-app/js/ui.js?v=20261229b"></script>
+  <script src="/web-app/js/views-shop.js?v=20261229b"></script>
+  <script src="/web-app/js/views-booking.js?v=20261229b"></script>
+  <script src="/web-app/js/views-account.js?v=20261229b"></script>
+  <script src="/web-app/js/app.js?v=20261229b"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" referrerpolicy="no-referrer"></script>
 </body>
 </html>

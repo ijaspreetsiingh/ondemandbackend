@@ -137,6 +137,16 @@ class BookingController extends Controller
             $checkoutProviderId = \Modules\CartModule\Entities\Cart::where('customer_id', $customerUserId)->value('provider_id')
                 ?: ($request['provider_id'] ?? null);
         }
+
+        $bookingZoneId = $this->resolveBookingZoneId($request);
+        $leadModeEnabled = !$request->filled('post_id') && (bool) \Modules\ZoneManagement\Entities\Zone::query()
+            ->whereKey($bookingZoneId)->value('booking_leads_enabled');
+        if ($leadModeEnabled && $request['payment_method'] !== 'cash_after_service') {
+            return response()->json(response_formatter(DEFAULT_400, null, [
+                'payment_method' => ['Provider lead bookings require Pay After Service.'],
+            ]), 400);
+        }
+
         if (providerRejectsPaymentMethod($checkoutProviderId, $request['payment_method'])) {
             return response()->json(response_formatter(DEFAULT_400, null, [
                 'payment_method' => [translate('payment_method_not_allowed_for_provider')],

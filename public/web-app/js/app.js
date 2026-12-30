@@ -21,7 +21,7 @@ const App = (() => {
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#0b0b0c' : '#0c4a4f');
+    if (meta) meta.setAttribute('content', dark ? '#09090b' : '#0f172a');
     if (persist) { try { localStorage.setItem('jb.theme', dark ? 'dark' : 'light'); } catch (e) { /* storage blocked */ } }
     UI.$$('[data-theme-toggle]').forEach(btn => {
       btn.innerHTML = icon(dark ? 'sun' : 'moon', 20);
@@ -38,6 +38,7 @@ const App = (() => {
       const res = await API.getConfig();
       if (!API.ok(res)) throw new Error((res && res.message) || 'Could not load app configuration');
       state.config = res.content;
+      UI.applyBrandAssets(state.config);
 
       const maintenance = res.content && res.content.maintenance;
       const webDown = maintenance && Number(maintenance.maintenance_status) === 1 &&
@@ -48,7 +49,7 @@ const App = (() => {
       }
     } catch (e) {
       $('#boot').innerHTML = `<div class="boot-inner">
-        <img class="boot-logo" src="/landing/images/logo-black.png" alt="">
+        <div class="boot-wordmark">Service unavailable</div>
         <h2 class="boot-title">We couldn't reach the server</h2>
         <p class="boot-err">${esc(e.message)}</p>
         <button class="btn btn--primary" onclick="location.reload()">Try again</button>
@@ -56,24 +57,31 @@ const App = (() => {
       return;
     }
 
+    if (state.zoneId || (state.lat && state.lng)) {
+      await API.marketplace.loadMode().catch(() => false);
+      if (API.marketplace.enabled) {
+        API.marketplace.loadCatalog().catch(() => null);
+      }
+    }
+
     $('#boot').remove();
     $('#app').hidden = false;
     renderChrome();
     bindGlobalEvents();
-    if (state.token) API.refreshCartCount();
-    else API.refreshCartCount();
+    API.refreshCartCount();
     route();
     window.addEventListener('hashchange', route);
     booted = true;
   }
 
   function showMaintenance(maintenance) {
+    const cfg = state.config || {};
     const msg = (maintenance.maintenance_messages && maintenance.maintenance_messages.message_body) ||
       'We are performing scheduled maintenance. Please check back shortly.';
     const title = (maintenance.maintenance_messages && maintenance.maintenance_messages.maintenance_message) ||
       'Be back soon';
     document.getElementById('boot').innerHTML = `<div class="boot-inner maintenance">
-      <img class="boot-logo" src="${esc((state.config && state.config.logo_full_path) || '/landing/images/logo-black.png')}" alt="">
+      ${cfg.logo_full_path ? `<img class="boot-logo" src="${esc(cfg.logo_full_path)}" alt="${esc(cfg.business_name || '')}">` : `<div class="boot-wordmark">${esc(cfg.business_name || 'Home Services')}</div>`}
       <h2 class="boot-title">${esc(title)}</h2>
       <p class="boot-err">${esc(msg)}</p>
       <button class="btn btn--ghost" onclick="location.reload()">Refresh</button>
@@ -81,36 +89,49 @@ const App = (() => {
   }
 
   /* ---------------- chrome ---------------- */
-  function logo() {
+  function brandName() {
     const cfg = state.config || {};
-    return `<img src="${esc(UI.imgSrc(cfg.logo_full_path))}" alt="${esc(cfg.business_name || 'Jass Booking')}" class="brand__img">`;
+    return cfg.business_name || 'Home Services';
+  }
+
+  function logo(cls = 'brand__img') {
+    const cfg = state.config || {};
+    if (cfg.logo_full_path) {
+      return `<img src="${esc(cfg.logo_full_path)}" alt="${esc(brandName())}" class="${cls}" onerror="this.remove()">`;
+    }
+    return `<span class="brand__fallback">${esc(brandName().charAt(0).toUpperCase())}</span>`;
   }
 
   function renderChrome() {
     const cfg = state.config || {};
     const user = state.user;
     const addr = state.address;
-    const locLabel = addr ? (addr.address || '').split(',')[0] || 'Your location' : 'Set location';
+    const locLabel = addr ? (addr.address || '').split(',')[0] || state.zoneName || 'Your location' : 'Set location';
     const loggedIn = !!state.token;
+    const isMulti = API.marketplace.enabled === true;
 
     $('#topbar').innerHTML = `
       <div class="topbar__inner">
-        <a class="brand" href="#/" aria-label="${esc(cfg.business_name || 'Jass Booking')} home">
+        <a class="brand" href="#/" aria-label="${esc(brandName())} home">
           <span class="brand__mark">${logo()}</span>
-          <span class="brand__name">${esc(cfg.business_name || 'Jass Booking')}</span>
+          <span class="brand__name">${esc(brandName())}</span>
         </a>
 
         <button class="locbtn" id="loc-chip" type="button">
           ${icon('pin', 15)}
-          <span class="locbtn__text"><small>Service location</small><b>${esc(locLabel)}</b></span>
+          <span class="locbtn__text">
+            <small>${isMulti ? '<i class="mode-dot"></i> Compare pros' : 'Service location'}</small>
+            <b>${esc(locLabel)}</b>
+          </span>
           ${icon('chevronDown', 13)}
         </button>
 
         <nav class="mainnav" aria-label="Primary">
           <a href="#/" data-nav="home">Explore</a>
           <a href="#/categories" data-nav="categories">Services</a>
+          ${isMulti ? `<a href="#/providers" data-nav="providers">Providers</a>` : ''}
           <a href="#/offers" data-nav="offers">Offers</a>
-          <a href="#/orders" data-nav="orders">My bookings</a>
+          <a href="#/orders" data-nav="orders">Bookings</a>
           <a href="#/support" data-nav="support">Support</a>
         </nav>
 
@@ -159,14 +180,15 @@ const App = (() => {
     const social = (cfg.social_media || []).filter(s => Number(s.status) === 1);
     host.innerHTML = `<div class="sitefooter__inner">
       <div class="sitefooter__brand">
-        ${logo()}
-        <p>Thoughtful help for a happier home. Verified professionals, upfront prices and service you can rely on.</p>
+        <div class="footer__brandline">${logo('footer__logo')}<span>${esc(brandName())}</span></div>
+        <p>Verified professionals, transparent prices, and effortless booking right at your doorstep.</p>
         ${social.length ? `<div class="socials">${social.map(s => `<a class="social" href="${esc(s.link)}" target="_blank" rel="noopener">${esc(UI.titleCase(s.media))}</a>`).join('')}</div>` : ''}
       </div>
       <div class="sitefooter__col">
         <h4>Explore</h4>
         <a href="#/">Home</a>
         <a href="#/categories">All services</a>
+        ${API.marketplace.enabled === true ? `<a href="#/providers">Local providers</a>` : ''}
         <a href="#/offers">Offers &amp; coupons</a>
         <a href="#/track">Track a booking</a>
       </div>
@@ -194,8 +216,8 @@ const App = (() => {
       </div>
     </div>
     <div class="sitefooter__base">
-      <span>${esc(cfg.footer_text || ('© ' + new Date().getFullYear() + ' ' + (cfg.business_name || 'Jass Booking')))}</span>
-      <span>Made for homes that deserve better.</span>
+      <span>${esc(cfg.footer_text || ('© ' + new Date().getFullYear() + ' ' + brandName()))}</span>
+      <span>Trusted local home services.</span>
     </div>`;
   }
 
@@ -209,6 +231,7 @@ const App = (() => {
       const path = routeKey();
       const active = key === 'home' ? (path === 'home')
         : key === 'categories' ? (path === 'categories' || path === 'category' || path === 'service')
+        : key === 'providers' ? (path === 'providers' || path === 'provider')
         : key === 'cart' ? (path === 'cart' || path === 'checkout')
         : key === 'orders' ? (path === 'orders' || path === 'order')
         : key === 'account' ? (path.startsWith('account') || path === 'login' || path === 'signup')
@@ -412,6 +435,9 @@ const App = (() => {
         zone_id: zone.id,
         address_label: 'home',
       };
+      API.marketplace.invalidate(true);
+      await API.marketplace.loadMode(true).catch(() => false);
+      if (API.marketplace.enabled) await API.marketplace.loadCatalog(true).catch(() => null);
       cleanupMap();
       closeSheet();
       toast('Location set to ' + (mapPicked.label || zone.name), 'success');
@@ -474,6 +500,9 @@ const App = (() => {
       zone_id: zone.id,
       address_label: 'home',
     };
+    API.marketplace.invalidate(true);
+    await API.marketplace.loadMode(true).catch(() => false);
+    if (API.marketplace.enabled) await API.marketplace.loadCatalog(true).catch(() => null);
     cleanupMap();
     closeSheet();
     toast('Location set to ' + (label || zone.name), 'success');
@@ -481,7 +510,7 @@ const App = (() => {
     route(true);
   }
 
-  function applyAddress(addr) {
+  async function applyAddress(addr) {
     state.zoneId = addr.zone_id || state.zoneId;
     state.setCoords(addr.lat, addr.lon);
     state.address = {
@@ -500,6 +529,9 @@ const App = (() => {
       zip_code: addr.zip_code,
       country: addr.country,
     };
+    API.marketplace.invalidate(true);
+    await API.marketplace.loadMode(true).catch(() => false);
+    if (API.marketplace.enabled) await API.marketplace.loadCatalog(true).catch(() => null);
     cleanupMap();
     closeSheet();
     toast('Delivering to ' + (addr.address || '').split(',')[0], 'success');
@@ -524,6 +556,7 @@ const App = (() => {
 
   const TITLES = {
     home: 'Home', categories: 'Services', category: 'Category', service: 'Service', search: 'Search',
+    providers: 'Local Providers', provider: 'Provider Profile',
     offers: 'Offers', cart: 'Your cart', checkout: 'Checkout', orders: 'My bookings', order: 'Booking',
     favorites: 'Saved services', account: 'Account', login: 'Sign in', signup: 'Create account',
     forgot: 'Reset password', chat: 'Messages', notifications: 'Notifications', pages: 'Information',
@@ -540,8 +573,7 @@ const App = (() => {
     currentRoute = signature;
 
     document.body.dataset.route = key;
-    const base = (state.config && state.config.business_name) || 'Jass Booking';
-    document.title = `${TITLES[key] || 'Home'} · ${base}`;
+    document.title = `${TITLES[key] || 'Home'} · ${brandName()}`;
     syncBadges();
     view.setAttribute('aria-busy', 'true');
 
@@ -549,8 +581,10 @@ const App = (() => {
       switch (key) {
         case '': case 'home': await Views.home(view); break;
         case 'categories': await Views.categories(view); break;
-        case 'category': await Views.category(view, parts[1]); break;
-        case 'service': await Views.service(view, parts[1]); break;
+        case 'category': await Views.category(view, parts[1], query); break;
+        case 'providers': await Views.providers(view, query); break;
+        case 'provider': await Views.provider(view, parts[1], query); break;
+        case 'service': await Views.service(view, parts[1], query); break;
         case 'search': await Views.search(view, query.q || '', query); break;
         case 'offers': await Views.offers(view); break;
         case 'cart': await Views.cart(view); break;
@@ -602,6 +636,9 @@ const App = (() => {
   /* ---------------- global events ---------------- */
   function bindGlobalEvents() {
     window.addEventListener('jb:cart', syncBadges);
+    window.addEventListener('jb:mode', () => {
+      renderChrome();
+    });
     window.addEventListener('jb:session-expired', () => {
       toast('Your session has expired. Please sign in again.', 'error');
       refreshChrome();
@@ -631,7 +668,7 @@ const App = (() => {
 
   async function doLogout() {
     const yes = await UI.confirmDialog({
-      title: 'Sign out of Jass Booking?',
+      title: `Sign out of ${brandName()}?`,
       message: 'You can sign back in any time with your phone number.',
       confirmLabel: 'Sign out',
     });

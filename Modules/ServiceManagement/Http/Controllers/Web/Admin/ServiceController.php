@@ -816,7 +816,7 @@ class ServiceController extends Controller
 
         $requests = ProviderServiceRequest::query()
             ->with([
-                'service:id,name,short_description,approval_status,parent_service_id,category_id,sub_category_id,cover_image,zone_id',
+                'service:id,name,short_description,description,approval_status,parent_service_id,category_id,sub_category_id,cover_image,zone_id',
                 'service.variations',
                 'service.category:id,name,parent_id',
                 'service.subCategory:id,name',

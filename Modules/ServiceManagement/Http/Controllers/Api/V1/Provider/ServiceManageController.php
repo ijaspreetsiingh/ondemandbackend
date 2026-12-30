@@ -280,9 +280,14 @@ class ServiceManageController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'price' => 'required|array|min:1',
-            'price.*' => 'required|numeric|min:0|max:999999999',
+            'price' => 'required_without:variants|array|min:1',
+            'price.*' => 'required_with:price|numeric|min:0|max:999999999',
+            'variants' => 'required_without:price|array|min:1',
+            'variants.*.variant_key' => 'nullable|string|max:191',
+            'variants.*.variant' => 'required_with:variants|string|max:191',
+            'variants.*.price' => 'required_with:variants|numeric|min:0|max:999999999',
             'short_description' => 'nullable|string|max:1000',
+            'description' => 'nullable|string',
             'cover_image' => 'nullable|file|mimes:jpg,jpeg,png,webp|max:4096',
         ], [
             'price.required' => translate('Price is required'),
@@ -318,18 +323,24 @@ class ServiceManageController extends Controller
             return $this->errorResponse(400, 'This service is not assigned to you');
         }
 
-        $clone = Service::withoutGlobalScopes()
-            ->where('parent_service_id', $base->id)
-            ->where('provider_id', $provider->id)
-            ->where('zone_id', $provider->zone_id)
-            ->first();
+        $isAdminService = is_null($base->provider_id);
+        if ($isAdminService) {
+            $clone = Service::withoutGlobalScopes()
+                ->where('parent_service_id', $base->id)
+                ->where('provider_id', $provider->id)
+                ->where('zone_id', $provider->zone_id)
+                ->first();
 
-        if (!$clone) {
-            $clone = $this->makeClone($base, $provider);
+            if (!$clone) {
+                $clone = $this->makeClone($base, $provider);
+            }
+        } else {
+            // Provider-owned service already belongs to this shop and zone.
+            // Update it in place so editing never creates a duplicate listing.
+            $clone = $base;
         }
 
-        // Step 6 toggle: admin service ki update approve queue me jati hai
-        $isAdminService = is_null($base->provider_id);
+        // Admin service changes use an isolated clone and can require review.
         $requireApproval = $isAdminService && (bool) $provider->service_approval_required;
 
         $previousSnapshot = $this->previousSnapshot($clone, $provider->zone_id);
@@ -338,13 +349,23 @@ class ServiceManageController extends Controller
             $clone->short_description = $request->short_description;
         }
 
+        if ($request->has('description')) {
+            $clone->description = $request->input('description', '');
+        }
+
         if ($request->hasFile('cover_image')) {
             $clone->cover_image = file_uploader('service/', APPLICATION_IMAGE_FORMAT, $request->file('cover_image'));
         }
 
         $clone->save();
 
-        $this->syncCloneVariations($clone, $base, $provider->zone_id, $request->price);
+        if (is_array($request->input('variants'))) {
+            // Seed a provider-owned copy first; never mutate the admin's rows.
+            $this->syncCloneVariations($clone, $base, $provider->zone_id, []);
+            $this->syncProviderVariants($clone, $provider->zone_id, $request->input('variants'));
+        } else {
+            $this->syncCloneVariations($clone, $base, $provider->zone_id, $request->price);
+        }
 
         if ($requireApproval) {
             $clone->approval_status = 'pending';
@@ -392,9 +413,60 @@ class ServiceManageController extends Controller
 
         return [
             'short_description' => $clone->short_description,
+            'description' => $clone->description,
             'cover_image' => $clone->cover_image,
+            'variants' => $zoneRows->map(fn ($row) => [
+                'variant_key' => $row->variant_key,
+                'variant' => $row->variant,
+                'price' => (float) $row->price,
+            ])->values()->all(),
             'prices' => $zoneRows->pluck('price', 'variant_key')->toArray(),
         ];
+    }
+
+    /**
+     * Provider-owned clone variation edits. Existing rows keep their IDs so
+     * completed booking details retain valid variation references.
+     */
+    private function syncProviderVariants(Service $clone, ?string $zoneId, array $variants): void
+    {
+        $existing = Variation::where('service_id', $clone->id)
+            ->when($zoneId, fn ($query) => $query->where('zone_id', $zoneId))
+            ->get()
+            ->keyBy('variant_key');
+
+        $usedKeys = [];
+        foreach ($variants as $row) {
+            $label = trim((string) ($row['variant'] ?? ''));
+            $oldKey = trim((string) ($row['variant_key'] ?? ''));
+            $variation = $oldKey !== '' ? $existing->get($oldKey) : null;
+            $baseKey = Str::slug($label) ?: 'package';
+            $key = $baseKey;
+            $suffix = 2;
+            while (in_array($key, $usedKeys, true) || Variation::where('service_id', $clone->id)
+                ->where('zone_id', $zoneId)
+                ->where('variant_key', $key)
+                ->when($variation, fn ($query) => $query->where('id', '!=', $variation->id))
+                ->exists()) {
+                $key = $baseKey . '-' . $suffix++;
+            }
+            $usedKeys[] = $key;
+
+            if ($variation) {
+                $variation->variant = $label;
+                $variation->variant_key = $key;
+                $variation->price = (float) $row['price'];
+                $variation->save();
+            } else {
+                Variation::create([
+                    'variant' => $label,
+                    'variant_key' => $key,
+                    'zone_id' => $zoneId,
+                    'price' => (float) $row['price'],
+                    'service_id' => $clone->id,
+                ]);
+            }
+        }
     }
 
     /**

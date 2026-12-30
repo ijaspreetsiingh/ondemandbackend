@@ -230,6 +230,8 @@ trait BookingTrait
 
                 $referralDiscount = 0;
                 $zoneId = $this->resolveBookingZoneId($request);
+                $bookingLeadsEnabled = (bool) \Modules\ZoneManagement\Entities\Zone::query()
+                    ->whereKey($zoneId)->value('booking_leads_enabled');
                 $referralDiscount += $this->referralEarningCalculationForFirstBooking($userId, $totalBookingAmount - $cartData->sum('tax_amount'), $zoneId);
                 $totalBookingAmount -= $referralDiscount;
 
@@ -242,7 +244,11 @@ trait BookingTrait
 
                 $booking->customer_id = $userId;
                 $booking->assignment_group_id = $assignmentGroupId;
-                $booking->provider_id = $cartData->first()->provider_id;
+                // Lead zones start unclaimed. The provider app's pending lead
+                // pool is zone + subscribed-subcategory scoped; first accept claims it.
+                $booking->provider_id = $bookingLeadsEnabled ? null : $cartData->first()->provider_id;
+                $booking->assignment_mode = $bookingLeadsEnabled ? 'zone_pending' : null;
+                $booking->is_zone_lead = $bookingLeadsEnabled;
                 $booking->category_id = $cartData->first()->category_id;
                 $booking->sub_category_id = $subCategory;
                 $booking->zone_id = $zoneId;
@@ -275,12 +281,14 @@ trait BookingTrait
                 // (spec: ek zone = ek provider; fallback = nearest eligible).
                 // Provider already fixed hai (customer ne chuna / exclusive lock) to
                 // seedha usi ke andar assignment flow chalao.
-                if (!$booking->provider_id) {
-                    autoAssignBooking($booking);
-                    $booking->refresh();
-                } else {
-                    startWithinProviderAssignment($booking);
-                    $booking->refresh();
+                if (!$bookingLeadsEnabled) {
+                    if (!$booking->provider_id) {
+                        autoAssignBooking($booking);
+                        $booking->refresh();
+                    } else {
+                        startWithinProviderAssignment($booking);
+                        $booking->refresh();
+                    }
                 }
                 // ============= AUTO-ASSIGN LOGIC END =============
 
@@ -405,12 +413,20 @@ trait BookingTrait
                         } else {
                             $providerIds = SubscribedService::where('sub_category_id', $subCategory)->ofSubscription(1)->pluck('provider_id')->toArray();
                             if (business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values) {
-                                $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking?->zone_id)->where('is_suspended', 0)->get();
+                                $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking?->zone_id)->where('is_active', 1)->where('is_approved', 1)->where('is_suspended', 0)->get();
                             } else {
-                                $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking?->zone_id)->get();
+                                $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking?->zone_id)->where('is_active', 1)->where('is_approved', 1)->get();
                             }
 
                             foreach ($providers as $provider) {
+                                if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
+                                    continue;
+                                }
+                                if ($bookingLeadsEnabled && BookingDetail::query()->where('booking_id', $booking->id)
+                                    ->whereHas('service', fn ($serviceQuery) => $serviceQuery->whereNotNull('provider_id')->where('provider_id', '!=', $provider->id))
+                                    ->exists()) {
+                                    continue;
+                                }
                                 $fcmToken = $provider->owner->fcm_token ?? null;
                                 $notification = isNotificationActive($provider?->id, 'booking', 'notification', 'provider');
                                 $title = get_push_notification_message('new_service_request_arrived', 'provider_notification', optional($provider->owner)->current_language_key);
@@ -445,12 +461,20 @@ trait BookingTrait
                     } else {
                         $providerIds = SubscribedService::where('sub_category_id', $subCategory)->ofSubscription(1)->pluck('provider_id')->toArray();
                         if (business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values) {
-                            $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking->zone_id)->where('is_suspended', 0)->get();
+                            $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking->zone_id)->where('is_active', 1)->where('is_approved', 1)->where('is_suspended', 0)->get();
                         } else {
-                            $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking->zone_id)->get();
+                            $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking->zone_id)->where('is_active', 1)->where('is_approved', 1)->get();
                         }
 
                         foreach ($providers as $provider) {
+                            if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
+                                continue;
+                            }
+                            if ($bookingLeadsEnabled && BookingDetail::query()->where('booking_id', $booking->id)
+                                ->whereHas('service', fn ($serviceQuery) => $serviceQuery->whereNotNull('provider_id')->where('provider_id', '!=', $provider->id))
+                                ->exists()) {
+                                continue;
+                            }
                             $fcmToken = $provider->owner->fcm_token ?? null;
                             $title = get_push_notification_message('new_service_request_arrived', 'provider_notification', $provider?->owner?->current_language_key);
 
@@ -480,6 +504,7 @@ trait BookingTrait
             'flag' => 'success',
             'booking_id' => $bookingIds,
             'readable_id' => $booking->readable_id,
+            'booking_lead_mode' => Booking::query()->whereIn('id', $bookingIds)->where('is_zone_lead', 1)->exists(),
             'token' => $loginToken,
         ];
     }
@@ -546,11 +571,15 @@ trait BookingTrait
 
                 $referralDiscount = 0;
                 $zoneId = $this->resolveBookingZoneId($request);
+                $bookingLeadsEnabled = (bool) \Modules\ZoneManagement\Entities\Zone::query()
+                    ->whereKey($zoneId)->value('booking_leads_enabled');
                 $referralDiscount += $this->referralEarningCalculationForFirstBooking($userId, $totalBookingAmount - $cartData->sum('tax_amount'), $zoneId);
                 $totalBookingAmount -= $referralDiscount;
 
                 $repeatLockProviderId = getServiceSingleProviderLockId($cartData->pluck('service_id'));
-                $repeatProviderId = $repeatLockProviderId ?: $cartData->first()->provider_id;
+                $repeatProviderId = $bookingLeadsEnabled
+                    ? null
+                    : ($repeatLockProviderId ?: $cartData->first()->provider_id);
 
                 $repeatProvider = $repeatProviderId ? Provider::find($repeatProviderId) : null;
                 $extraFee = bookingExtraFee($repeatProvider);
@@ -592,6 +621,8 @@ trait BookingTrait
 
                 $booking->customer_id = $userId;
                 $booking->provider_id = $repeatProviderId;
+                $booking->assignment_mode = $bookingLeadsEnabled ? 'zone_pending' : null;
+                $booking->is_zone_lead = $bookingLeadsEnabled;
                 $booking->category_id = $cartData->first()->category_id;
                 $booking->sub_category_id = $subCategory;
                 $booking->zone_id = $zoneId;
@@ -740,12 +771,20 @@ trait BookingTrait
                         } else {
                             $providerIds = SubscribedService::where('sub_category_id', $subCategory)->ofSubscription(1)->pluck('provider_id')->toArray();
                             if (business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values) {
-                                $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking?->zone_id)->where('is_suspended', 0)->get();
+                                $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking?->zone_id)->where('is_active', 1)->where('is_approved', 1)->where('is_suspended', 0)->get();
                             } else {
-                                $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking?->zone_id)->get();
+                                $providers = Provider::with('owner')->whereIn('id', $providerIds)->where('zone_id', $booking?->zone_id)->where('is_active', 1)->where('is_approved', 1)->get();
                             }
 
                             foreach ($providers as $provider) {
+                                if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
+                                    continue;
+                                }
+                                if ($bookingLeadsEnabled && BookingDetail::query()->where('booking_id', $booking->id)
+                                    ->whereHas('service', fn ($serviceQuery) => $serviceQuery->whereNotNull('provider_id')->where('provider_id', '!=', $provider->id))
+                                    ->exists()) {
+                                    continue;
+                                }
                                 $fcmToken = $provider->owner->fcm_token ?? null;
                                 $repeatOrRegular = $booking?->is_repeated ? 'repeat' : 'regular';
                                 $notification = isNotificationActive($provider?->id, 'booking', 'notification', 'provider');
@@ -770,6 +809,7 @@ trait BookingTrait
             'flag' => 'success',
             'booking_id' => $bookingIds,
             'readable_id' => $booking->readable_id,
+            'booking_lead_mode' => Booking::query()->whereIn('id', $bookingIds)->where('is_zone_lead', 1)->exists(),
             'token' => $loginToken,
         ];
     }

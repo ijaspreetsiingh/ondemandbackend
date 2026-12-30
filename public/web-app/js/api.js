@@ -1,6 +1,6 @@
 /* ============================================================
- * Jass Booking — web app API layer
- * Mirrors the customer APK's ApiClient contract:
+ * Customer Web App — API & Marketplace Mode Layer
+ * Mirrors the customer app's ApiClient contract:
  *   headers : Accept json · guest_id · zoneId · X-localization · Bearer token
  *   /client/* GETs carry latitude/longitude from the saved address
  * ============================================================ */
@@ -66,10 +66,11 @@ const API = (() => {
 
   /* ---------- request core ---------- */
   function headers(opts = {}) {
+    const zone = opts.zoneOverride !== undefined ? opts.zoneOverride : (opts.configuration ? 'configuration' : (state.zoneId || ''));
     const h = {
       'Accept': 'application/json',
       'guest_id': state.guestId,
-      'zoneId': opts.configuration ? 'configuration' : (state.zoneId || ''),
+      'zoneId': zone,
       'X-localization': 'en',
     };
     if (!opts.form) h['Content-Type'] = 'application/json; charset=UTF-8';
@@ -77,10 +78,10 @@ const API = (() => {
     return h;
   }
 
-  function buildUrl(uri, query = {}) {
+  function buildUrl(uri, query = {}, includeLocation = true) {
     const url = new URL(BASE + uri, location.origin);
     const path = url.pathname;
-    if ((path.includes('/client/') || path.includes('/customer/')) &&
+    if (includeLocation && (path.includes('/client/') || path.includes('/customer/')) &&
         !query.latitude && !query.longitude && state.lat && state.lng) {
       query.latitude = state.lat;
       query.longitude = state.lng;
@@ -91,14 +92,14 @@ const API = (() => {
     return url.toString();
   }
 
-  async function request(method, uri, { query, body, form, configuration, timeout = 30000, silent } = {}) {
+  async function request(method, uri, { query = {}, body, form, configuration, zoneOverride, includeLocation = true, timeout = 30000, silent } = {}) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeout);
     let res;
     try {
-      res = await fetch(buildUrl(uri, query), {
+      res = await fetch(buildUrl(uri, { ...query }, includeLocation), {
         method,
-        headers: headers({ configuration, form: !!form }),
+        headers: headers({ configuration, zoneOverride, form: !!form }),
         body: form || (body !== undefined ? JSON.stringify(body) : undefined),
         signal: ctrl.signal,
         credentials: 'omit',
@@ -145,7 +146,7 @@ const API = (() => {
 
   const ok = (r) => !!(r && (r.response_code === 'default_200' || String(r.response_code || '').endsWith('_200')));
 
-  /* ---------- endpoints (1:1 with the customer API routes) ---------- */
+  /* ---------- endpoints ---------- */
   const E = {
     config: '/api/v1/client/setup',
     paymentConfig: '/api/v1/client/setup/payment-config',
@@ -172,11 +173,19 @@ const API = (() => {
     favorites: '/api/v1/client/saved/task-index',
     favoriteAdd: '/api/v1/client/saved/task',
     favoriteRemove: '/api/v1/client/saved/task-remove/',
+    /* Marketplace & providers */
+    searchRadius: '/api/v1/client/partner/search-radius',
+    providers: '/api/v1/client/partner/index',
+    providersBySub: '/api/v1/client/partner/index-by-childgroup',
+    providerDetail: '/api/v1/client/partner-facts',
+    marketplaceOffers: '/api/v1/client/partner/marketplace-offers',
+    /* Cart & orders */
     cartInsert: '/api/v1/client/basket/insert',
     cartIndex: '/api/v1/client/basket/index',
     cartDelete: '/api/v1/client/basket/delete/',
     cartWipe: '/api/v1/client/basket/records/wipe',
     cartQty: '/api/v1/client/basket/modify-count/',
+    cartProvider: '/api/v1/client/basket/modify/partner',
     rebook: '/api/v1/client/reorder/basket-attach',
     addresses: '/api/v1/client/place',
     placeOrder: '/api/v1/client/order/submission/transmit',
@@ -219,6 +228,179 @@ const API = (() => {
 
   const q = (extra = {}) => ({ limit: 20, offset: 1, ...extra });
 
+  /* ---------- reactive marketplace mode & catalog ---------- */
+  const mp = {
+    enabled: null,
+    resolvedZoneId: '',
+    meta: null,
+    catalog: null,
+    _modeKey: '',
+    _modeAt: 0,
+    _modeReq: null,
+    _catKey: '',
+    _catAt: 0,
+    _catReq: null,
+
+    key() {
+      return `${state.zoneId}|${state.lat}|${state.lng}`;
+    },
+
+    invalidate(clear = true) {
+      this._modeReq = null;
+      this._modeAt = 0;
+      this._catReq = null;
+      this._catAt = 0;
+      if (clear) {
+        this._modeKey = '';
+        this._catKey = '';
+        this.enabled = null;
+        this.resolvedZoneId = '';
+        this.catalog = null;
+      }
+    },
+
+    async loadMode(force = false) {
+      const k = this.key();
+      if (!state.zoneId && (!state.lat || !state.lng)) {
+        this.invalidate(true);
+        return false;
+      }
+      const now = Date.now();
+      if (!force && this._modeKey === k && this._modeReq && (now - this._modeAt) < 25000) {
+        return this._modeReq;
+      }
+      this._modeKey = k;
+      this._modeAt = now;
+      const req = (async () => {
+        try {
+          const query = {};
+          if (state.lat && state.lng) {
+            query.latitude = state.lat;
+            query.longitude = state.lng;
+          }
+          const res = await request('GET', E.searchRadius, {
+            query,
+            zoneOverride: state.zoneId || '',
+            includeLocation: false,
+            silent: true,
+          });
+          if (!ok(res) || !res.content) return this.enabled === true;
+          if (this._modeKey !== k) return this.enabled === true;
+          const c = res.content;
+          const actualZone = String(c.zone_id || '').trim();
+          const enabled = !!c.allow_multiple_providers_per_category;
+          const prevEnabled = this.enabled;
+          const prevZone = this.resolvedZoneId;
+          this.meta = c;
+          if (actualZone) {
+            this.resolvedZoneId = actualZone;
+            if (state.zoneId !== actualZone) state.zoneId = actualZone;
+          }
+          this.enabled = enabled;
+          if (prevEnabled !== enabled || prevZone !== this.resolvedZoneId) {
+            if (!enabled) {
+              this.catalog = null;
+              this._catReq = null;
+              this._catAt = 0;
+            }
+            window.dispatchEvent(new CustomEvent('jb:mode', { detail: { enabled, zoneId: this.resolvedZoneId } }));
+          }
+          return enabled;
+        } catch (e) {
+          this._modeReq = null;
+          this._modeAt = 0;
+          return this.enabled === true;
+        }
+      })();
+      this._modeReq = req;
+      return req;
+    },
+
+    async loadCatalog(force = false) {
+      const zone = (this.resolvedZoneId || state.zoneId || '').trim();
+      if (!zone) return null;
+      const k = `${zone}|${state.lat}|${state.lng}`;
+      const now = Date.now();
+      if (!force && this._catKey === k && this._catReq && (now - this._catAt) < 25000) {
+        return this._catReq;
+      }
+      this._catKey = k;
+      this._catAt = now;
+      const req = (async () => {
+        try {
+          const providers = new Map();
+          const categories = new Map();
+          const subcategories = new Map();
+          let page = 1;
+          let received = 0;
+          while (true) {
+            const body = { sort_by: 'default', service_availability: 1 };
+            if (state.lat && state.lng) {
+              body.latitude = Number(state.lat);
+              body.longitude = Number(state.lng);
+            }
+            const res = await request('POST', E.providers, {
+              query: { limit: 200, offset: page },
+              body,
+              zoneOverride: zone,
+              silent: true,
+            });
+            const rows = (ok(res) && res.content && Array.isArray(res.content.data)) ? res.content.data : null;
+            if (!rows) return null;
+            rows.forEach(row => {
+              const pid = String(row.id || '');
+              if (!pid || String(row.service_availability) !== '1') return;
+              providers.set(pid, row);
+              const subs = Array.isArray(row.subscribed_services) ? row.subscribed_services : [];
+              subs.forEach(a => {
+                const cid = String(a.category_id || '');
+                const sid = String(a.sub_category_id || '');
+                if (cid) {
+                  if (!categories.has(cid)) categories.set(cid, new Set());
+                  categories.get(cid).add(pid);
+                }
+                if (sid) {
+                  if (!subcategories.has(sid)) subcategories.set(sid, new Set());
+                  subcategories.get(sid).add(pid);
+                }
+              });
+            });
+            received += rows.length;
+            const total = Number(res.content.total);
+            if (!rows.length || rows.length < 200 || (Number.isFinite(total) && received >= total)) break;
+            page += 1;
+          }
+          if (this._catKey !== k) return this.catalog;
+          this.catalog = { zoneId: zone, providers, categories, subcategories };
+          return this.catalog;
+        } catch (e) {
+          this._catReq = null;
+          this._catAt = 0;
+          return null;
+        }
+      })();
+      this._catReq = req;
+      return req;
+    },
+
+    countForCategory(id) {
+      if (!this.enabled || !this.catalog || !id) return 0;
+      const set = this.catalog.categories.get(String(id));
+      return set ? set.size : 0;
+    },
+
+    countForSubcategory(id) {
+      if (!this.enabled || !this.catalog || !id) return 0;
+      const set = this.catalog.subcategories.get(String(id));
+      return set ? set.size : 0;
+    },
+
+    providerList() {
+      if (!this.catalog) return [];
+      return Array.from(this.catalog.providers.values());
+    },
+  };
+
   /* ---------- helpers ---------- */
   const cfgNum = (key, fallback = 0) => {
     const cfg = state.config || {};
@@ -227,7 +409,7 @@ const API = (() => {
   };
 
   return {
-    state, ok, E, pickError,
+    state, ok, E, pickError, marketplace: mp,
 
     /* ---------- setup ---------- */
     getConfig() {
@@ -265,6 +447,55 @@ const API = (() => {
     },
     searchHints(text = '') { return request('GET', E.searchHints, { query: text ? { string: text } : {} }); },
 
+    /* ---------- marketplace & providers ---------- */
+    getSearchRadius() {
+      return request('GET', E.searchRadius, {
+        query: state.lat && state.lng ? { latitude: state.lat, longitude: state.lng } : {},
+        zoneOverride: state.zoneId || '',
+        includeLocation: false,
+      });
+    },
+    getProviders({ offset = 1, limit = 50, category_ids, service_availability = 1, sort_by = 'default', rating } = {}) {
+      const body = { sort_by };
+      if (service_availability !== undefined && service_availability !== null) body.service_availability = service_availability;
+      if (Array.isArray(category_ids) && category_ids.length) body.category_ids = category_ids;
+      if (rating !== undefined && rating !== null && rating !== '') body.rating = rating;
+      if (state.lat && state.lng) {
+        body.latitude = Number(state.lat);
+        body.longitude = Number(state.lng);
+      }
+      return request('POST', E.providers, {
+        query: { limit, offset },
+        body,
+        zoneOverride: mp.resolvedZoneId || state.zoneId || '',
+      });
+    },
+    getProvidersBySub(subCategoryId) {
+      return request('GET', E.providersBySub, {
+        query: { sub_category_id: subCategoryId },
+        zoneOverride: mp.resolvedZoneId || state.zoneId || '',
+      });
+    },
+    getProviderDetail(providerId, offset = 1, limit = 10) {
+      return request('GET', E.providerDetail, {
+        query: { id: providerId, limit, offset },
+        zoneOverride: mp.resolvedZoneId || state.zoneId || '',
+      });
+    },
+    getMarketplaceOffers(subCategoryId, serviceId = '') {
+      const query = { sub_category_id: subCategoryId };
+      if (serviceId) query.service_id = serviceId;
+      if (state.lat && state.lng) {
+        query.latitude = state.lat;
+        query.longitude = state.lng;
+      }
+      return request('GET', E.marketplaceOffers, {
+        query,
+        zoneOverride: mp.resolvedZoneId || state.zoneId || '',
+        includeLocation: false,
+      });
+    },
+
     /* ---------- favorites ---------- */
     getFavorites(offset = 1, limit = 20) { return request('GET', E.favorites, { query: { limit, offset } }); },
     addFavorite(serviceId) { return request('POST', E.favoriteAdd, { body: { service_id: serviceId } }); },
@@ -276,6 +507,9 @@ const API = (() => {
     removeCartItem(id) { return request('DELETE', E.cartDelete + id, { query: { guest_id: state.guestId } }); },
     wipeCart() { return request('DELETE', E.cartWipe, { query: { guest_id: state.guestId } }); },
     updateQty(id, quantity) { return request('PUT', E.cartQty + id, { body: { quantity, guest_id: state.guestId } }); },
+    updateCartProvider(providerId) {
+      return request('PUT', E.cartProvider, { body: { provider_id: providerId || null, guest_id: state.guestId } });
+    },
     rebook(bookingId) { return request('POST', E.rebook, { query: { guest_id: state.guestId }, body: { booking_id: bookingId, guest_id: state.guestId } }); },
 
     /* ---------- address book ---------- */

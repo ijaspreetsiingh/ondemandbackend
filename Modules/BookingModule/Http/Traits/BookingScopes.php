@@ -122,13 +122,26 @@ trait BookingScopes
 
         if ($packageSubscriber) {
             if ($isPackageEnded > 0 && $scheduleBookingEligibility && !$canceled) {
-                if ($provider->service_availability && (!$provider->is_suspended || !business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values)) {
+                if ($provider->is_active && $provider->is_approved && $provider->service_availability
+                    && (!$provider->is_suspended || !business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values)) {
                     $zone_id = $provider->zone_id;
                     $subscribedSubCategories = SubscribedService::where(['provider_id' => $provider->id])->where(['is_subscribed' => 1])->pluck('sub_category_id')->toArray();
 
                     return $query
                         ->ofBookingStatus('pending')
+                        ->when(providerRejectsPaymentMethod($providerId, 'cash_after_service'), fn ($leadQuery) => $leadQuery->where('is_zone_lead', 0))
                         ->whereIn('sub_category_id', $subscribedSubCategories)
+                        ->where(function ($eligibilityQuery) use ($providerId) {
+                            $eligibilityQuery->where('is_zone_lead', 0)
+                                ->orWhere(function ($leadQuery) use ($providerId) {
+                                    $leadQuery->where('is_zone_lead', 1)
+                                        ->whereDoesntHave('detail', function ($detailQuery) use ($providerId) {
+                                            $detailQuery->whereHas('service', function ($serviceQuery) use ($providerId) {
+                                                $serviceQuery->whereNotNull('provider_id')->where('provider_id', '!=', $providerId);
+                                            });
+                                        });
+                            });
+                        })
                         // Zone pool (provider_id null) sirf apne zone ka, lekin
                         // cross-zone auto-assign me booking customer ke zone me
                         // save hoti hai — wo provider ko tab bhi dikhni chahiye
@@ -163,13 +176,26 @@ trait BookingScopes
                 return $query->whereRaw('1 = 0'); // This ensures no results are returned
             }
         } else {
-            if ($provider->service_availability && (!$provider->is_suspended || !business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values)) {
+            if ($provider->is_active && $provider->is_approved && $provider->service_availability
+                && (!$provider->is_suspended || !business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values)) {
                 $zone_id = $provider->zone_id;
                 $subscribedSubCategories = SubscribedService::where(['provider_id' => $provider->id])->where(['is_subscribed' => 1])->pluck('sub_category_id')->toArray();
 
                 return $query
                     ->ofBookingStatus('pending')
+                    ->when(providerRejectsPaymentMethod($providerId, 'cash_after_service'), fn ($leadQuery) => $leadQuery->where('is_zone_lead', 0))
                     ->whereIn('sub_category_id', $subscribedSubCategories)
+                    ->where(function ($eligibilityQuery) use ($providerId) {
+                        $eligibilityQuery->where('is_zone_lead', 0)
+                            ->orWhere(function ($leadQuery) use ($providerId) {
+                                $leadQuery->where('is_zone_lead', 1)
+                                    ->whereDoesntHave('detail', function ($detailQuery) use ($providerId) {
+                                        $detailQuery->whereHas('service', function ($serviceQuery) use ($providerId) {
+                                            $serviceQuery->whereNotNull('provider_id')->where('provider_id', '!=', $providerId);
+                                        });
+                                    });
+                        });
+                    })
                     ->where(function ($q) use ($zone_id, $provider) {
                         $q->where('zone_id', $zone_id)
                             ->orWhere('provider_id', $provider->id);
