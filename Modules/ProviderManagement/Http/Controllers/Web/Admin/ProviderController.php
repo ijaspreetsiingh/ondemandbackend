@@ -1346,7 +1346,13 @@ class ProviderController extends Controller
         $mainCategories = $this->category->ofType('main')->ofStatus(1)->get();
         $subCategories = $this->category->ofType('sub')->ofStatus(1)->get();
 
-        return view('providermanagement::admin.provider.edit', compact('provider', 'zones', 'commission','subscription','formattedPackages', 'duration', 'freeTrialStatus', 'packageSubscription', 'mainCategories', 'subCategories', 'assignedCategoryRows'));
+        $leadPlan = \Modules\ProviderManagement\Services\ZoneLeadPlan::record($provider->id, $provider->zone_id);
+        $leadPlanStatus = \Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($provider->zone_id)
+            ? \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $provider->zone_id) : [];
+        $leadPlanPayments = DB::table('zone_provider_lead_plan_payments')
+            ->where('provider_id', $provider->id)->where('zone_id', $provider->zone_id)
+            ->latest()->limit(20)->get();
+        return view('providermanagement::admin.provider.edit', compact('leadPlanPayments', 'leadPlanStatus', 'leadPlan', 'provider', 'zones', 'commission','subscription','formattedPackages', 'duration', 'freeTrialStatus', 'packageSubscription', 'mainCategories', 'subCategories', 'assignedCategoryRows'));
     }
 
 
@@ -1366,7 +1372,7 @@ class ProviderController extends Controller
             return $check;
         }
 
-        $provider = $this->provider->with('owner')->find($id);
+        $provider = $this->provider->with('owner')->findOrFail($id);
 
         Validator::make($request->all(), [
             'contact_person_name' => 'required|string|max:191',
@@ -1579,6 +1585,75 @@ class ProviderController extends Controller
             // Category assignment: purani rows delete + nayi likho
             $this->saveCategoryAssignment($provider, $request);
             $provider->save();
+            if ($request->input('lead_plan_zone_id') === $provider->zone_id
+                && \Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($provider->zone_id)) {
+                $data = $request->validate([
+                    'lead_plan_billing_mode' => 'required|in:fixed,commission',
+                    'lead_plan_price' => 'nullable|numeric|min:0|max:999999999999.99',
+                    'lead_plan_commission_percent' => 'nullable|numeric|gt:0|max:100',
+                    'lead_plan_payment_amount' => 'nullable|numeric|min:0|max:999999999999.99',
+                    'lead_plan_payment_note' => 'nullable|string|max:500',
+                    'lead_plan_months' => 'required|integer|in:1,6,12',
+                    'lead_plan_start' => 'required|date_format:Y-m-d',
+                    'lead_plan_serviceman_limit' => 'required|integer|min:1|max:100000',
+                    'lead_plan_active' => 'nullable|in:1',
+                ]);
+                if ($data['lead_plan_billing_mode'] === 'commission' && empty($data['lead_plan_commission_percent'])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['lead_plan_commission_percent' => translate('Enter a percentage greater than zero')]);
+                }
+                if ($data['lead_plan_billing_mode'] === 'fixed' && !isset($data['lead_plan_price'])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['lead_plan_price' => translate('Enter a subscription amount')]);
+                }
+                $existingLeadPlan = \Modules\ProviderManagement\Services\ZoneLeadPlan::record($provider->id, $provider->zone_id);
+                $existingLeadStatus = $existingLeadPlan
+                    ? \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $provider->zone_id) : null;
+                if ($existingLeadPlan && ($existingLeadPlan->billing_mode ?? 'fixed') === 'commission'
+                    && $existingLeadStatus['amount_due'] > 0.009
+                    && $data['lead_plan_billing_mode'] !== 'commission') {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['lead_plan_billing_mode' => translate('Collect the outstanding admin share before switching billing type')]);
+                }
+                $renewLeadPlan = $request->boolean('lead_plan_renew') || !$existingLeadPlan;
+                $start = $renewLeadPlan
+                    ? \Carbon\Carbon::parse($data['lead_plan_start'])
+                    : \Carbon\Carbon::parse($existingLeadPlan->starts_on);
+                $end = $renewLeadPlan
+                    ? $start->copy()->addMonthsNoOverflow((int) $data['lead_plan_months'])->subDay()
+                    : \Carbon\Carbon::parse($existingLeadPlan->ends_on);
+                DB::table('zone_provider_lead_plans')->updateOrInsert(
+                    ['provider_id' => $provider->id, 'zone_id' => $provider->zone_id],
+                    [
+                        'price' => $data['lead_plan_billing_mode'] === 'fixed' ? ($data['lead_plan_price'] ?? 0) : 0,
+                        'billing_mode' => $data['lead_plan_billing_mode'],
+                        'commission_percent' => $data['lead_plan_billing_mode'] === 'commission' ? $data['lead_plan_commission_percent'] : null,
+                        'duration_months' => $data['lead_plan_months'],
+                        'starts_on' => $start->toDateString(),
+                        'ends_on' => $end->toDateString(),
+                        'service_limit' => $data['lead_plan_serviceman_limit'],
+                        'is_active' => $request->boolean('lead_plan_active'),
+                        'updated_at' => now(),
+                        'created_at' => $leadCreated = \Modules\ProviderManagement\Services\ZoneLeadPlan::record($provider->id, $provider->zone_id)?->created_at ?? now(),
+                    ]
+                );
+                $paymentAmount = round((float) ($data['lead_plan_payment_amount'] ?? 0), 2);
+                if ($paymentAmount > 0) {
+                    $currentStatus = \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $provider->zone_id);
+                    if ($paymentAmount > $currentStatus['amount_due']) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['lead_plan_payment_amount' => translate('Payment amount cannot exceed the current commission amount due')]);
+                    }
+                    DB::table('zone_provider_lead_plan_payments')->insert([
+                        'id' => (string) \Illuminate\Support\Str::uuid(),
+                        'provider_id' => $provider->id,
+                        'zone_id' => $provider->zone_id,
+                        'period_start' => $start->toDateString(),
+                        'period_end' => $end->toDateString(),
+                        'amount' => $paymentAmount,
+                        'collected_by' => auth()->id(),
+                        'note' => $data['lead_plan_payment_note'] ?? null,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
         });
 
         if ($request->plan_type == 'subscription_based') {

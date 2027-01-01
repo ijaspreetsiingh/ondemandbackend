@@ -124,6 +124,8 @@ class AccountController extends Controller
             'provider_info' => $provider,
             'booking_overview' => $bookingOverview,
             'promotional_cost_percentage' => $promotionalCostPercentage,
+            'zone_lead_plan' => \Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($provider->zone_id)
+                ? \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $provider->zone_id) : null,
             'subscription_info' => $packageInfo
         ]), 200);
     }

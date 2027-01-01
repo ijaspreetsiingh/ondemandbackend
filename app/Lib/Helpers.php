@@ -1000,6 +1000,12 @@ if (!function_exists('getPaymentGatewayImageFullPath')) {
 if (!function_exists('nextBookingEligibility')) {
     function nextBookingEligibility($providerId, $provider = null): bool
     {
+        $zoneId = $provider instanceof \Modules\ProviderManagement\Entities\Provider
+            ? $provider->zone_id
+            : \Modules\ProviderManagement\Entities\Provider::whereKey($providerId)->value('zone_id');
+        if (\Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($zoneId)) {
+            return \Modules\ProviderManagement\Services\ZoneLeadPlan::status($providerId, $zoneId)['status'] === 'active';
+        }
         // Provider Subscribe OFF -> koi payment/subscription check nahi
         // $provider (loaded model) pass karne par extra DB query skip hoti hai
         $subscriptionRequired = $provider instanceof \Modules\ProviderManagement\Entities\Provider

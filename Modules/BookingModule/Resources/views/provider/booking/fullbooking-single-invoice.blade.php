@@ -171,6 +171,27 @@ h1, h2,h3,h4, h5, h6 {
                         <div>{{translate('date')}}: {{date('d-M-Y h:ia',strtotime($booking->created_at))}}</div>
                     </td>
                     <td class="company-details">
+                        @php
+                            $invoiceBooking = $booking instanceof \Modules\BookingModule\Entities\BookingRepeat ? $booking->booking : $booking;
+                            $invoiceProvider = $booking->provider
+                                ?? ($invoiceBooking?->lead_target_provider_id
+                                    ? \Modules\ProviderManagement\Entities\Provider::find($invoiceBooking->lead_target_provider_id)
+                                    : null);
+                            $providerIssued = $invoiceBooking && ($invoiceBooking->invoice_provider_issued ?? ($invoiceBooking->is_zone_lead || $invoiceBooking->zone?->allow_multiple_providers_per_category));
+                        @endphp
+                        @if($providerIssued)
+                            @if($invoiceProvider)
+                                @if($invoiceProvider->logo)
+                                    <img src="{{ $invoiceProvider->logo_full_path }}" style="max-width:140px; max-height:56px; object-fit:contain;" alt="{{ translate('logo') }}" />
+                                @endif
+                                <div class="mt-2 fw-700">{{ $invoiceProvider->company_name }}</div>
+                                <div>{{ $invoiceProvider->company_address }}</div>
+                                <div>{{ $invoiceProvider->company_phone }}</div>
+                                <div>{{ $invoiceProvider->company_email }}</div>
+                            @else
+                                <div>{{ translate('Provider not yet assigned') }}</div>
+                            @endif
+                        @else
                         <a target="_blank" href="#">
                             @php($logo = getBusinessSettingsImageFullPath(key: 'business_logo', settingType: 'business_information', path: 'business/', defaultPath: 'public/assets/placeholder.png'))
                             <img width="84" height="17"
@@ -183,6 +204,7 @@ h1, h2,h3,h4, h5, h6 {
                         <div class="mt-2">{{$business_address->live_values}}</div>
                         <div>{{$business_phone->live_values}}</div>
                         <div>{{$business_email->live_values}}</div>
+                        @endif
                     </td>
                 </tr>
                 </tbody>
@@ -363,6 +385,9 @@ h1, h2,h3,h4, h5, h6 {
             <div>{{translate('Change of mind is not applicable as a reason for refund')}}</div>
         </div>
 
+        @if($providerIssued)
+        <div class="footer p-3">{{ $invoiceProvider?->company_name }} · {{ $invoiceProvider?->company_phone }} · {{ $invoiceProvider?->company_email }}</div>
+        @else
         <table class="footer">
             <tr>
                 <td>
@@ -382,6 +407,7 @@ h1, h2,h3,h4, h5, h6 {
                 </td>
             </tr>
         </table>
+        @endif
     </div>
 </div>
 

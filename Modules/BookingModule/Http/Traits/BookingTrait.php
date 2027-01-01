@@ -177,6 +177,29 @@ trait BookingTrait
             \Illuminate\Support\Facades\Config::set('zone_id', $bookingZoneId);
         }
 
+        // Lead requests can only be claimed by subscribed providers in this exact zone.
+        if (\Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($bookingZoneId)) {
+            foreach ($cartData->groupBy('sub_category_id') as $items) {
+                $selectedProviderId = $items->first()->provider_id;
+                $providerIds = \Modules\ProviderManagement\Entities\SubscribedService::query()
+                    ->where('zone_id', $bookingZoneId)
+                    ->where('sub_category_id', $items->first()->sub_category_id)
+                    ->where('is_subscribed', 1)
+                    ->when($selectedProviderId, fn ($q) => $q->where('provider_id', $selectedProviderId))
+                    ->pluck('provider_id')->unique();
+                $providers = \Modules\ProviderManagement\Entities\Provider::query()
+                    ->whereIn('id', $providerIds)->where('zone_id', $bookingZoneId)
+                    ->where('is_active', 1)->where('is_approved', 1)
+                    ->where('service_availability', 1)->get();
+                $available = $providers->contains(fn ($provider) =>
+                    \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $bookingZoneId)['status'] === 'active'
+                );
+                if (!$available) {
+                    return ['flag' => 'failed', 'message' => translate('No subscribed provider is available for this service in your zone')];
+                }
+            }
+        }
+
         $serviceabilityFailure = $this->verifyCartServiceability($cartData, $request, $bookingZoneId);
         if ($serviceabilityFailure !== null) {
             return $serviceabilityFailure;
@@ -421,7 +444,7 @@ trait BookingTrait
 
                             foreach ($providers as $provider) {
                                 if ($bookingLeadsEnabled && $booking->lead_target_provider_id
-                                    && (int) $booking->lead_target_provider_id !== (int) $provider->id) {
+                                    && (string) $booking->lead_target_provider_id !== (string) $provider->id) {
                                     continue;
                                 }
                                 if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
@@ -473,7 +496,7 @@ trait BookingTrait
 
                         foreach ($providers as $provider) {
                             if ($bookingLeadsEnabled && $booking->lead_target_provider_id
-                                && (int) $booking->lead_target_provider_id !== (int) $provider->id) {
+                                && (string) $booking->lead_target_provider_id !== (string) $provider->id) {
                                 continue;
                             }
                             if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {
@@ -532,6 +555,29 @@ trait BookingTrait
         // isi resolved zone par chalna chahiye — header ka stale zone nahi.
         if (!empty($bookingZoneId)) {
             \Illuminate\Support\Facades\Config::set('zone_id', $bookingZoneId);
+        }
+
+        // Lead requests can only be claimed by subscribed providers in this exact zone.
+        if (\Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($bookingZoneId)) {
+            foreach ($cartData->groupBy('sub_category_id') as $items) {
+                $selectedProviderId = $items->first()->provider_id;
+                $providerIds = \Modules\ProviderManagement\Entities\SubscribedService::query()
+                    ->where('zone_id', $bookingZoneId)
+                    ->where('sub_category_id', $items->first()->sub_category_id)
+                    ->where('is_subscribed', 1)
+                    ->when($selectedProviderId, fn ($q) => $q->where('provider_id', $selectedProviderId))
+                    ->pluck('provider_id')->unique();
+                $providers = \Modules\ProviderManagement\Entities\Provider::query()
+                    ->whereIn('id', $providerIds)->where('zone_id', $bookingZoneId)
+                    ->where('is_active', 1)->where('is_approved', 1)
+                    ->where('service_availability', 1)->get();
+                $available = $providers->contains(fn ($provider) =>
+                    \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $bookingZoneId)['status'] === 'active'
+                );
+                if (!$available) {
+                    return ['flag' => 'failed', 'message' => translate('No subscribed provider is available for this service in your zone')];
+                }
+            }
         }
 
         $serviceabilityFailure = $this->verifyCartServiceability($cartData, $request, $bookingZoneId);
@@ -788,7 +834,7 @@ trait BookingTrait
 
                             foreach ($providers as $provider) {
                                 if ($bookingLeadsEnabled && $booking->lead_target_provider_id
-                                    && (int) $booking->lead_target_provider_id !== (int) $provider->id) {
+                                    && (string) $booking->lead_target_provider_id !== (string) $provider->id) {
                                     continue;
                                 }
                                 if ($bookingLeadsEnabled && providerRejectsPaymentMethod($provider->id, 'cash_after_service')) {

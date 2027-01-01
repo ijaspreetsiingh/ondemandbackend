@@ -120,7 +120,11 @@ trait BookingScopes
         $isPackageEnded = $packageEndDate ? $currentDate->diffInDays($packageEndDate, false) : null;
         $scheduleBookingEligibility = nextBookingEligibility($providerId);
 
-        if ($packageSubscriber) {
+        $zoneLeadPlan = \Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($provider->zone_id);
+        if ($zoneLeadPlan && !$scheduleBookingEligibility) {
+            return $query->whereRaw('1 = 0');
+        }
+        if ($packageSubscriber && !$zoneLeadPlan) {
             if ($isPackageEnded > 0 && $scheduleBookingEligibility && !$canceled) {
                 if ($provider->is_active && $provider->is_approved && $provider->service_availability
                     && (!$provider->is_suspended || !business_config('suspend_on_exceed_cash_limit_provider', 'provider_config')->live_values)) {

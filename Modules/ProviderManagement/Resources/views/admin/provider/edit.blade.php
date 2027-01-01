@@ -475,6 +475,94 @@
                         </div>
                     </div>
                 </section>
+                @if(\Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($provider->zone_id))
+                    <section>
+                        <div class="page-title-wrap mb-3">
+                            <h2 class="page-title mb-2">{{ translate('Zone lead subscription') }}</h2>
+                            <p class="page-title-text">{{ translate('Set the subscription for this provider and their currently assigned zone. Save a zone change first to configure its plan.') }}</p>
+                        </div>
+                        <div class="card mb-3"><div class="card-body">
+                            <input type="hidden" name="lead_plan_zone_id" value="{{ $provider->zone_id }}">
+                            <div class="row g-3">
+                                <div class="col-md-3">
+                                    <label>{{ translate('Billing type') }}</label>
+                                    <select class="form-control" name="lead_plan_billing_mode">
+                                        <option value="fixed" {{ ($leadPlan->billing_mode ?? 'fixed') === 'fixed' ? 'selected' : '' }}>{{ translate('Fixed subscription amount') }}</option>
+                                        <option value="commission" {{ ($leadPlan->billing_mode ?? 'fixed') === 'commission' ? 'selected' : '' }}>{{ translate('Admin share per completed booking') }}</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3 lead-fixed-fields">
+                                    <label>{{ translate('Plan price') }}</label>
+                                    <input class="form-control" type="number" name="lead_plan_price" min="0" step="0.01" value="{{ $leadPlan->price ?? 0 }}">
+                                </div>
+                                <div class="col-md-3 lead-commission-fields">
+                                    <label>{{ translate('Admin share percentage') }}</label>
+                                    <input class="form-control" type="number" name="lead_plan_commission_percent" min="0.01" max="100" step="0.01" value="{{ $leadPlan->commission_percent ?? '' }}">
+                                </div>
+                                <div class="col-md-3">
+                                    <label>{{ translate('Duration') }}</label>
+                                    <select class="form-control" name="lead_plan_months">
+                                        @foreach([1, 6, 12] as $months)
+                                            <option value="{{ $months }}" {{ ($leadPlan->duration_months ?? 1) == $months ? 'selected' : '' }}>{{ $months }} {{ translate('months') }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label>{{ translate('Start date') }}</label>
+                                    <input class="form-control" type="date" name="lead_plan_start" value="{{ $leadPlan->starts_on ?? now()->toDateString() }}" required>
+                                </div>
+                                @if($leadPlan)
+                                    <div class="col-12">
+                                        <label><input type="checkbox" name="lead_plan_renew" value="1"> {{ translate('Start a new subscription period using the selected duration and start date') }}</label>
+                                    </div>
+                                @endif
+                                <div class="col-md-3">
+                                    <label>{{ translate('Maximum active servicemen') }}</label>
+                                    <input class="form-control" type="number" name="lead_plan_serviceman_limit" min="1" max="100000" value="{{ $leadPlan->service_limit ?? 1 }}" required>
+                                </div>
+                                <div class="col-12">
+                                    @if(($leadPlan->billing_mode ?? 'fixed') === 'commission')
+                                        <p>{{ translate('Accrued admin share') }} {{ number_format($leadPlanStatus['amount_accrued'] ?? 0, 2) }}</p>
+                                    @else
+                                        <p>{{ translate('Subscription amount') }} {{ number_format($leadPlan->price ?? 0, 2) }}</p>
+                                    @endif
+                                    <p>{{ translate('Collected') }} {{ number_format($leadPlanStatus['amount_collected'] ?? 0, 2) }} · {{ translate('Amount due') }} {{ number_format($leadPlanStatus['amount_due'] ?? 0, 2) }}</p>
+                                    <label>{{ translate('Collect payment now') }}</label>
+                                    <input class="form-control" type="number" name="lead_plan_payment_amount" min="0" max="{{ $leadPlanStatus['amount_due'] ?? 0 }}" step="0.01" value="0">
+                                    <input class="form-control mt-2" type="text" name="lead_plan_payment_note" maxlength="500" placeholder="{{ translate('Payment note') }}">
+                                    @if($leadPlanPayments->isNotEmpty())
+                                        <div class="mt-3">
+                                            <strong>{{ translate('Recent subscription collections') }}</strong>
+                                            @foreach($leadPlanPayments as $payment)
+                                                <div class="d-flex justify-content-between border-bottom py-2">
+                                                    <span>{{ $payment->created_at }} · {{ $payment->note ?: translate('Payment recorded') }}</span>
+                                                    <strong>{{ number_format($payment->amount, 2) }}</strong>
+                                                </div>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                    <p class="fz-12">{{ translate('Percentage share accrues from completed lead bookings during the plan period. Admin records payments here.') }}</p>
+                                    <p class="fz-12">{{ translate('This limit controls the provider team size. Only active servicemen count. Deactivate a team member or raise the limit to add another.') }}</p>
+                                    <label><input type="checkbox" name="lead_plan_active" value="1" {{ ($leadPlan->is_active ?? false) ? 'checked' : '' }}> {{ translate('Activate zone lead subscription') }}</label>
+                                    @if($leadPlan)
+                                        <div>{{ translate('Current end date') }} {{ $leadPlan->ends_on }}</div>
+                                    @endif
+                                </div>
+                            </div>
+                        </div></div>
+                    </section>
+                @endif
+                <script>
+                document.addEventListener('DOMContentLoaded', function () {
+                    const mode = document.querySelector('[name="lead_plan_billing_mode"]');
+                    const updateLeadBillingFields = function () {
+                        const commission = mode && mode.value === 'commission';
+                        document.querySelectorAll('.lead-fixed-fields').forEach(el => el.classList.toggle('d-none', commission));
+                        document.querySelectorAll('.lead-commission-fields').forEach(el => el.classList.toggle('d-none', !commission));
+                    };
+                    if (mode) { mode.addEventListener('change', updateLeadBillingFields); updateLeadBillingFields(); }
+                });
+                </script>
                 <h3 class="flat-section-title">{{translate('Provider Subscribe')}}</h3>
                 <section>
                     <div class="page-title-wrap mb-3">

@@ -961,7 +961,7 @@ class BookingController extends Controller
                 return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
             }
             if ($isZoneLead && $booking->lead_target_provider_id
-                && (int) $booking->lead_target_provider_id !== (int) $provider->id) {
+                && (string) $booking->lead_target_provider_id !== (string) $provider->id) {
                 return response()->json(response_formatter(BOOKING_ALREADY_ACCEPTED), 200);
             }
             if ($isZoneLead && !SubscribedService::query()
@@ -989,7 +989,7 @@ class BookingController extends Controller
                     return false;
                 }
                 if ($isZoneLead && $lockedBooking->lead_target_provider_id
-                    && (int) $lockedBooking->lead_target_provider_id !== (int) $provider->id) {
+                    && (string) $lockedBooking->lead_target_provider_id !== (string) $provider->id) {
                     return false;
                 }
                 if ($lockedBooking->provider_id && $lockedBooking->provider_id !== $provider->id) {

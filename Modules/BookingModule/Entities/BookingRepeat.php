@@ -384,6 +384,20 @@ class BookingRepeat extends Model
         });
 
         self::updated(function ($model) {
+            if ($model->wasChanged('booking_status') && $model->booking_status === 'completed'
+                && $model->provider_id && $model->booking?->is_zone_lead) {
+                $parent = $model->booking;
+                $plan = \Modules\ProviderManagement\Services\ZoneLeadPlan::record($model->provider_id, $parent->zone_id);
+                $bookingDate = \Carbon\Carbon::parse($parent->created_at)->toDateString();
+                if ($plan && $plan->billing_mode === 'commission'
+                    && $bookingDate >= $plan->starts_on && $bookingDate <= $plan->ends_on) {
+                    $percent = (float) $plan->commission_percent;
+                    DB::table('booking_repeats')->where('id', $model->id)->update([
+                        'lead_admin_commission_percent' => $percent,
+                        'lead_admin_commission_amount' => round((float) $model->total_booking_amount * $percent / 100, 2),
+                    ]);
+                }
+            }
             $status = $model->booking_status;
             $bookingScheduleTimeChange = isNotificationActive(null, 'booking', 'notification', 'user');
             $bookingScheduleTimeChangeProvider = isNotificationActive(null, 'booking', 'notification', 'provider');

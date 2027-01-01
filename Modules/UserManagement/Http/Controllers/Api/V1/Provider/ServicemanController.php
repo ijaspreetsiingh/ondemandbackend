@@ -89,6 +89,17 @@ class ServicemanController extends Controller
             return response()->json(response_formatter(DEFAULT_400, null, error_processor($validator)), 400);
         }
 
+        $provider = $request->user()->provider;
+        if (\Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($provider?->zone_id)) {
+            $plan = \Modules\ProviderManagement\Services\ZoneLeadPlan::record($provider->id, $provider->zone_id);
+            $activeCount = \Modules\ProviderManagement\Services\ZoneLeadPlan::servicemanCount($provider->id);
+            if (!$plan || $activeCount >= (int) $plan->service_limit) {
+                return response()->json(response_formatter(DEFAULT_400, null, [
+                    ['error_code' => 'serviceman_limit', 'message' => translate('Your active serviceman limit has been reached. Contact admin to increase it.')]
+                ]), 400);
+            }
+        }
+
         //email & phone check
         if (User::where('email', $request['email'])->exists()) {
             return response()->json(response_formatter(DEFAULT_400, null, [['error_code' => 'email', 'message' =>translate('Email already taken')]]), 400);
@@ -293,6 +304,17 @@ class ServicemanController extends Controller
         }
 
         $employees = $this->employee->whereIn('id', $servicemanIds)->get();
+        $provider = $request->user()->provider;
+        if (\Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($provider?->zone_id)) {
+            $plan = \Modules\ProviderManagement\Services\ZoneLeadPlan::record($provider->id, $provider->zone_id);
+            $activeCount = \Modules\ProviderManagement\Services\ZoneLeadPlan::servicemanCount($provider->id);
+            $activating = $employees->filter(fn ($employee) => !$employee->is_active)->count();
+            if (!$plan || $activeCount + $activating > (int) $plan->service_limit) {
+                return response()->json(response_formatter(DEFAULT_400, null, [
+                    ['error_code' => 'serviceman_limit', 'message' => translate('Your active serviceman limit has been reached. Contact admin to increase it.')]
+                ]), 400);
+            }
+        }
 
         foreach ($employees as $employee) {
             $employee->is_active = !$employee->is_active;

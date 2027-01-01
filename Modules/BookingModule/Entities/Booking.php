@@ -51,7 +51,8 @@ class Booking extends Model
         'serviceman_reached_at' => 'datetime',
         'is_re_service' => 'integer',
         'is_zone_lead' => 'boolean',
-        'lead_target_provider_id' => 'integer',
+        'invoice_provider_issued' => 'boolean',
+        'lead_target_provider_id' => 'string',
         'total_referral_discount_amount' => 'float',
     ];
 
@@ -287,6 +288,10 @@ class Booking extends Model
         parent::boot();
 
         self::creating(function ($model) {
+            if ($model->invoice_provider_issued === null) {
+                $zone = $model->zone_id ? \Modules\ZoneManagement\Entities\Zone::find($model->zone_id) : null;
+                $model->invoice_provider_issued = (bool) ($model->is_zone_lead || $zone?->allow_multiple_providers_per_category);
+            }
             $model->readable_id = ($model->max('readable_id') ?? 99999) + 1;
         });
 
@@ -506,6 +511,21 @@ class Booking extends Model
         });
 
         self::updated(function ($model) {
+            if ($model->wasChanged('booking_status') && $model->booking_status === 'completed'
+                && $model->is_zone_lead && $model->provider_id) {
+                $plan = \Modules\ProviderManagement\Services\ZoneLeadPlan::record($model->provider_id, $model->zone_id);
+                $bookingDate = \Carbon\Carbon::parse($model->created_at)->toDateString();
+                if ($plan && $plan->billing_mode === 'commission'
+                    && $bookingDate >= $plan->starts_on
+                    && $bookingDate <= $plan->ends_on) {
+                    $percent = (float) $plan->commission_percent;
+                    $amount = round((float) $model->total_booking_amount * $percent / 100, 2);
+                    DB::table('bookings')->where('id', $model->id)->update([
+                        'lead_admin_commission_percent' => $percent,
+                        'lead_admin_commission_amount' => $amount,
+                    ]);
+                }
+            }
             $status = $model->booking_status;
             $bookingScheduleTimeChange = isNotificationActive(null, 'booking', 'notification', 'user');
             $bookingScheduleTimeChangeProvider = isNotificationActive(null, 'booking', 'notification', 'provider');
