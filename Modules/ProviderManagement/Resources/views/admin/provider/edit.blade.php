@@ -607,8 +607,15 @@
                         </div>
                     </div>
                 </section>
-                <h3 class="flat-section-title">{{translate('Independent Commission')}}</h3>
-                <section>
+                {{-- Zone lead subscription active hai to Independent Commission section
+                     hide kar dete hain — dono ek saath chalne se policy conflict hota hai.
+                     Inactive hone par ye section waapas dikhta hai. --}}
+                @php
+                    $zoneLeadActive = \Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($provider->zone_id)
+                        && $leadPlan && ($leadPlan->is_active ?? 0);
+                @endphp
+                <h3 class="flat-section-title {{ $zoneLeadActive ? 'd-none' : '' }}">{{translate('Independent Commission')}}</h3>
+                <section class="{{ $zoneLeadActive ? 'd-none' : '' }}">
                     <div class="page-title-wrap mb-3">
                         <h2 class="page-title mb-2">{{translate('Independent Commission')}}</h2>
                         <p class="page-title-text">{{translate('ON = provider runs on independent commission: admin gets Admin %, provider gets Provider % and the rest goes to his servicemen from every booking payment. OFF = existing commission/subscription flow continues.')}}</p>
