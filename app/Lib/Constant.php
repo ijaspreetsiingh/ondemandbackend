@@ -874,6 +874,7 @@ const TRX_TYPE = [
     'subscription_renew' => 'subscription_renew',
     'subscription_shift' => 'subscription_shift',
     'subscription_refund' => 'subscription_refund',
+    'zone_lead_subscription' => 'zone_lead_subscription',
 ];
 
 const WALLET_TRX_TYPE = [

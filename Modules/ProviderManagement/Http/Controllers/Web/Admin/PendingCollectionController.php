@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Modules\ProviderManagement\Entities\Provider;
 use Modules\ProviderManagement\Lib\PendingCollectionService;
+use Modules\ProviderManagement\Services\ZoneLeadPlan;
 use Modules\TransactionModule\Entities\Account;
 use Modules\TransactionModule\Entities\Transaction;
 use Modules\UserManagement\Entities\User;
@@ -61,7 +62,15 @@ class PendingCollectionController extends Controller
             ->when(!$showAll, function ($query) {
                 $query->where(function ($q) {
                     $q->whereHas('owner.account', fn($account) => $account->where('account_payable', '>', 0))
-                        ->orWhere('operating_mode', 'manager');
+                        ->orWhere('operating_mode', 'manager')
+                        ->orWhereExists(function ($sub) {
+                            $sub->select(DB::raw(1))
+                                ->from('zone_provider_lead_plans as zplp')
+                                ->join('zones as z', 'z.id', '=', 'zplp.zone_id')
+                                ->whereColumn('zplp.provider_id', 'providers.id')
+                                ->where('zplp.is_active', 1)
+                                ->where('z.booking_leads_enabled', 1);
+                        });
                 });
             })
             ->orderByDesc('created_at')
@@ -70,7 +79,9 @@ class PendingCollectionController extends Controller
 
         $stats = $this->providerStats($providers->pluck('id')->all());
         $managerPending = [];
+        $leadPending = [];
         foreach ($providers as $provider) {
+            $leadPending[$provider->id] = ZoneLeadPlan::forProvider($provider->id);
             if (!providerIsManager($provider)) continue;
             $rows = PendingCollectionService::servicemanPendingList($provider->id, null, null, '', 200, 1, 'all')['data'];
             $managerPending[$provider->id] = round(array_sum(array_column($rows, 'pending_amount')), 2);
@@ -87,8 +98,27 @@ class PendingCollectionController extends Controller
             $totalPending += array_sum(array_column($rows, 'pending_amount'));
         }
 
+        // Zone lead subscription dues (fixed / commission) bhi total me count hoti hain.
+        $totalLeadPending = 0.0;
+        $leadProviderIds = $this->provider
+            ->whereNotNull('zone_id')
+            ->whereExists(function ($sub) {
+                $sub->select(DB::raw(1))
+                    ->from('zone_provider_lead_plans as zplp')
+                    ->join('zones as z', 'z.id', '=', 'zplp.zone_id')
+                    ->whereColumn('zplp.provider_id', 'providers.id')
+                    ->where('zplp.is_active', 1)
+                    ->where('z.booking_leads_enabled', 1);
+            })
+            ->pluck('id');
+        foreach ($leadProviderIds as $leadProviderId) {
+            $plan = ZoneLeadPlan::forProvider($leadProviderId);
+            $totalLeadPending += (float) ($plan['amount_due'] ?? 0);
+        }
+        $totalPending += $totalLeadPending;
+
         return view('providermanagement::admin.pending-collection.index',
-            compact('providers', 'stats', 'managerPending', 'search', 'threshold', 'showAll', 'totalPending'));
+            compact('providers', 'stats', 'managerPending', 'leadPending', 'search', 'threshold', 'showAll', 'totalPending', 'totalLeadPending'));
     }
 
     /**
@@ -315,6 +345,15 @@ class PendingCollectionController extends Controller
             })->values();
         }
 
+        // Zone lead subscription (fixed / commission) — admin yahi se collect karta hai.
+        $leadPlan = ZoneLeadPlan::forProvider($provider->id);
+        $leadPlanPayments = DB::table('zone_provider_lead_plan_payments')
+            ->where('provider_id', $provider->id)
+            ->where('zone_id', $provider->zone_id)
+            ->orderByDesc('created_at')
+            ->limit(50)
+            ->get();
+
         return view('providermanagement::admin.pending-collection.show', compact(
             'provider',
             'servicemen',
@@ -332,6 +371,8 @@ class PendingCollectionController extends Controller
             'bookingLedgers',
             'salaryPayments',
             'isManager',
+            'leadPlan',
+            'leadPlanPayments',
         ));
     }
 
@@ -593,6 +634,49 @@ class PendingCollectionController extends Controller
         collectCashTransaction($request->provider_id, $request['amount']);
 
         Toastr::success(translate(COLLECT_CASH_SUCCESS_200['message']));
+        return back();
+    }
+
+    /**
+     * Admin provider se zone lead subscription ka pending amount collect karta hai.
+     * Fixed ho ya commission — dono ka due isi se settle hota hai aur admin
+     * ledger me income entry banti hai.
+     */
+    public function collectLeadSubscription(Request $request): RedirectResponse
+    {
+        $this->authorize('provider_update');
+
+        $validator = Validator::make($request->all(), [
+            'provider_id' => 'required|exists:providers,id',
+            'amount' => 'required|numeric|decimal:0,2|min:0.01',
+            'note' => 'nullable|string|max:255',
+        ]);
+
+        if ($validator->fails()) {
+            Toastr::error(translate('Amount is required and must be greater than 0'));
+            return back();
+        }
+
+        $provider = $this->provider->find($request['provider_id']);
+        if (!$provider || empty($provider->zone_id)) {
+            Toastr::error(translate(DEFAULT_404['message']));
+            return back();
+        }
+
+        try {
+            ZoneLeadPlan::collect(
+                $provider->id,
+                $provider->zone_id,
+                round((float) $request['amount'], 2),
+                $request->input('note'),
+                auth()->id()
+            );
+        } catch (\DomainException $exception) {
+            Toastr::error($exception->getMessage());
+            return back();
+        }
+
+        Toastr::success(translate('Zone lead subscription payment recorded'));
         return back();
     }
 

@@ -19,6 +19,7 @@ use Modules\SMSModule\Lib\SMS_gateway;
 use Modules\UserManagement\Entities\Serviceman;
 use Modules\UserManagement\Entities\User;
 use Modules\ProviderManagement\Lib\PendingCollectionService;
+use Modules\ProviderManagement\Services\ZoneLeadPlan;
 use Modules\PaymentModule\Traits\SmsGateway;
 
 class ServicemanController extends Controller
@@ -498,6 +499,28 @@ class ServicemanController extends Controller
                 //   0 = provider ne "show all" ON kiya — filter hata do
                 $ignoreFilter = (int)(provider_config('provider_serviceman_category_filter', 'serviceman_config', $serviceman->provider_id)?->live_values ?? 0) === 1;
                 $serviceman->user->category_filter_active = $ignoreFilter ? 0 : 1;
+            }
+
+            // Zone lead subscription — serviceman ko sirf VIEWABLE plan info
+            // milti hai (mode, period, team size). Financial amounts
+            // (due/price/collected) intentionally hide hain kyunki wo
+            // provider-admin ka matter hai.
+            if ($serviceman) {
+                $leadPlan = $serviceman->provider_id
+                    ? ZoneLeadPlan::forProvider($serviceman->provider_id)
+                    : null;
+                $serviceman->zone_lead_plan = $leadPlan ? [
+                    'status'             => $leadPlan['status'],
+                    'billing_mode'       => $leadPlan['billing_mode'],
+                    'mode_label'         => $leadPlan['mode_label'],
+                    'commission_percent' => $leadPlan['commission_percent'],
+                    'serviceman_count'   => $leadPlan['serviceman_count'],
+                    'serviceman_limit'   => $leadPlan['serviceman_limit'],
+                    'zone_name'          => $leadPlan['zone_name'],
+                    'period_label'       => $leadPlan['period_label'],
+                    'ends_on'            => $leadPlan['ends_on'],
+                    'is_active'          => $leadPlan['is_active'],
+                ] : null;
             }
 
             return response()->json(response_formatter(DEFAULT_200, $serviceman), 200);

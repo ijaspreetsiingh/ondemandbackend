@@ -19,6 +19,11 @@
                             <div>
                                 <h3 class="mb-1">{{with_currency_symbol($totalPending)}}</h3>
                                 <p class="text-muted mb-0">{{translate('Total_Pending_Amount')}}</p>
+                                @if(($totalLeadPending ?? 0) > 0)
+                                    <small class="text-muted">
+                                        {{translate('includes zone lead subscription')}}: {{with_currency_symbol($totalLeadPending)}}
+                                    </small>
+                                @endif
                             </div>
                             <span class="material-icons fs-1 text-warning">account_balance_wallet</span>
                         </div>
@@ -86,6 +91,7 @@
                                 <th>{{translate('Service_Men')}}</th>
                                 <th>{{translate('Total_Bookings')}}</th>
                                 <th>{{translate('Completed')}}</th>
+                                <th>{{translate('Lead Subscription')}}</th>
                                 <th>{{translate('Pending_Amount')}}</th>
                                 <th>{{translate('Pending_Since')}}</th>
                                 <th>{{translate('Action')}}</th>
@@ -100,6 +106,8 @@
                                         : (float) ($provider->owner?->account?->account_payable ?? 0);
                                     $overdueDays = (int) ($stat['overdue_days'] ?? 0);
                                     $isOverdue = $pending > 0 && $overdueDays >= $threshold;
+                                    $lead = $leadPending[$provider->id] ?? null;
+                                    $leadDue = (float) ($lead['amount_due'] ?? 0);
                                 @endphp
                                 <tr style="{{$isOverdue ? 'box-shadow: inset 4px 0 0 0 #dc3545; background-color: rgba(220,53,69,.05);' : ''}}">
                                     <td>{{$providers->firstItem() + $key}}</td>
@@ -114,6 +122,18 @@
                                     <td>{{$stat['servicemen'] ?? 0}}</td>
                                     <td>{{$stat['total_bookings'] ?? 0}}</td>
                                     <td>{{$stat['completed_bookings'] ?? 0}}</td>
+                                    <td>
+                                        @if($lead)
+                                            <div class="d-flex flex-column">
+                                                <span class="fw-bold {{$leadDue > 0 ? 'text-danger' : 'text-success'}}">
+                                                    {{with_currency_symbol($leadDue)}}
+                                                </span>
+                                                <small class="text-muted">{{$lead['mode_label']}}</small>
+                                            </div>
+                                        @else
+                                            <span class="text-muted">—</span>
+                                        @endif
+                                    </td>
                                     <td>
                                         <span class="fw-bold {{$pending > 0 ? 'text-danger' : 'text-success'}}">
                                             {{with_currency_symbol($pending)}}
@@ -138,7 +158,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="8" class="text-center py-5">
+                                    <td colspan="9" class="text-center py-5">
                                         <div class="text-muted">
                                             <span class="material-icons fs-1 d-block mb-2">inbox</span>
                                             {{translate('No_pending_amount_found')}}

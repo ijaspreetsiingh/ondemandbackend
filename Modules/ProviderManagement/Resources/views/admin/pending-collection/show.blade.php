@@ -102,6 +102,142 @@
                 These are separate balances. Collection history shows the actual receipt date and amount. The booking table shows completed cash-after-service bookings assigned to a Service Man. Receipts are displayed against the oldest outstanding bookings. For this report, the Admin share is reduced first, then the Provider share. Receipt records store only a total amount, not a booking ID or share split. Both balance cards show all-time balances. Date filters affect the booking and receipt history rows only.
             </div>
 
+            <div class="card mb-4">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                        <div>
+                            <h5 class="mb-1">{{translate('Zone Lead Subscription')}}</h5>
+                            <p class="text-muted mb-0">{{translate('Recurring amount this provider pays Admin for receiving booking leads in the assigned zone — either a fixed subscription or a share of each completed booking, as configured by Admin.')}}</p>
+                        </div>
+                        @if($leadPlan)
+                            @php
+                                $leadStatusBadge = [
+                                    'active' => 'bg-success',
+                                    'disabled' => 'bg-secondary',
+                                    'upcoming' => 'bg-info',
+                                    'expired' => 'bg-dark',
+                                    'over_limit' => 'bg-danger',
+                                    'not_configured' => 'bg-secondary',
+                                ][$leadPlan['status']] ?? 'bg-secondary';
+                            @endphp
+                            <span class="badge {{$leadStatusBadge}}">
+                                {{translate(ucfirst(str_replace('_', ' ', $leadPlan['status'])))}}
+                            </span>
+                        @endif
+                    </div>
+
+                    @if(!$leadPlan)
+                        <div class="alert alert-secondary mb-0">
+                            {{translate('The zone lead subscription is not configured for this provider. Enable provider booking leads for the zone and set a plan from the provider edit page.')}}
+                        </div>
+                    @else
+                        <div class="alert alert-info">
+                            <strong>{{translate('Reason')}}:</strong> {{$leadPlan['reason']}}
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-lg-3 col-sm-6">
+                                <div class="border rounded h-100 p-3">
+                                    <small class="text-muted d-block">{{translate('Billing type')}}</small>
+                                    <span class="fw-semibold">{{$leadPlan['mode_label']}}</span>
+                                    @if($leadPlan['billing_mode'] === 'commission')
+                                        <small class="text-muted d-block">{{rtrim(rtrim(number_format((float) $leadPlan['commission_percent'], 2), '0'), '.')}}% {{translate('of each completed booking')}}</small>
+                                    @endif
+                                </div>
+                            </div>
+                            <div class="col-lg-3 col-sm-6">
+                                <div class="border rounded h-100 p-3">
+                                    <small class="text-muted d-block">{{translate('Current period')}}</small>
+                                    <span class="fw-semibold">{{$leadPlan['period_label']}}</span>
+                                    <small class="text-muted d-block">{{$leadPlan['duration_months']}} {{translate('months')}}</small>
+                                </div>
+                            </div>
+                            <div class="col-lg-3 col-sm-6">
+                                <div class="border rounded h-100 p-3">
+                                    <small class="text-muted d-block">{{translate('Active servicemen')}}</small>
+                                    <span class="fw-semibold {{$leadPlan['serviceman_count'] > $leadPlan['serviceman_limit'] ? 'text-danger' : ''}}">
+                                        {{$leadPlan['serviceman_count']}} / {{$leadPlan['serviceman_limit']}}
+                                    </span>
+                                    <small class="text-muted d-block">{{translate('Allowed team size')}}</small>
+                                </div>
+                            </div>
+                            <div class="col-lg-3 col-sm-6">
+                                <div class="border rounded h-100 p-3">
+                                    <small class="text-muted d-block">
+                                        {{$leadPlan['billing_mode'] === 'commission' ? translate('Accrued admin share') : translate('Subscription amount')}}
+                                    </small>
+                                    <span class="fw-semibold">{{with_currency_symbol($leadPlan['amount_expected'])}}</span>
+                                    @if($leadPlan['billing_mode'] === 'commission')
+                                        <small class="text-muted d-block">{{$leadPlan['lead_bookings_count']}} {{translate('completed lead bookings')}}</small>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-lg-6 col-sm-6">
+                                <div class="border rounded p-3 d-flex justify-content-between align-items-center">
+                                    <span class="text-muted">{{translate('Collected')}}</span>
+                                    <span class="fw-semibold text-success">{{with_currency_symbol($leadPlan['amount_collected'])}}</span>
+                                </div>
+                            </div>
+                            <div class="col-lg-6 col-sm-6">
+                                <div class="border rounded p-3 d-flex justify-content-between align-items-center">
+                                    <span class="text-muted">{{translate('Amount due')}}</span>
+                                    <span class="fw-bold {{$leadPlan['amount_due'] > 0 ? 'text-danger' : 'text-success'}}">
+                                        {{with_currency_symbol($leadPlan['amount_due'])}}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        @if($leadPlan['amount_due'] > 0)
+                            <form action="{{route('admin.provider.pending_collection.lead.collect')}}" method="POST" class="row g-3 align-items-end">
+                                @csrf
+                                <input type="hidden" name="provider_id" value="{{$provider->id}}">
+                                <div class="col-md-3">
+                                    <label class="form-label">{{translate('Collect payment now')}}</label>
+                                    <input type="number" name="amount" class="form-control" min="0.01" step="0.01" max="{{$leadPlan['amount_due']}}" value="{{$leadPlan['amount_due']}}" required>
+                                    <small class="text-muted">{{translate('Max')}}: {{with_currency_symbol($leadPlan['amount_due'])}}</small>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">{{translate('Payment note')}}</label>
+                                    <input type="text" name="note" class="form-control" maxlength="255">
+                                </div>
+                                <div class="col-md-3">
+                                    @can('provider_update')
+                                        <button type="submit" class="btn btn--primary w-100">{{translate('Collect')}}</button>
+                                    @endcan
+                                </div>
+                            </form>
+                        @else
+                            <div class="alert alert-success mb-0">
+                                <span class="material-icons align-middle">check_circle</span>
+                                {{translate('No zone lead subscription amount is pending for the current period.')}}
+                            </div>
+                        @endif
+
+                        @if($leadPlanPayments->isNotEmpty())
+                            <div class="table-responsive mt-3">
+                                <table class="table table-sm align-middle mb-0">
+                                    <thead><tr><th>{{translate('Date')}}</th><th>{{translate('Period')}}</th><th>{{translate('Amount')}}</th><th>{{translate('Note')}}</th></tr></thead>
+                                    <tbody>
+                                    @foreach($leadPlanPayments as $leadPayment)
+                                        <tr>
+                                            <td>{{\Carbon\Carbon::parse($leadPayment->created_at)->format('d M, Y h:i A')}}</td>
+                                            <td>{{\Carbon\Carbon::parse($leadPayment->period_start)->format('d M, Y')}} – {{\Carbon\Carbon::parse($leadPayment->period_end)->format('d M, Y')}}</td>
+                                            <td class="text-success fw-semibold">{{with_currency_symbol($leadPayment->amount)}}</td>
+                                            <td>{{$leadPayment->note ?: '—'}}</td>
+                                        </tr>
+                                    @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @endif
+                    @endif
+                </div>
+            </div>
+
             @if($isManager)
                 <div class="card mb-4">
                     <div class="card-body">

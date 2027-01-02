@@ -1636,22 +1636,21 @@ class ProviderController extends Controller
                 );
                 $paymentAmount = round((float) ($data['lead_plan_payment_amount'] ?? 0), 2);
                 if ($paymentAmount > 0) {
-                    $currentStatus = \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $provider->zone_id);
-                    if ($paymentAmount > $currentStatus['amount_due']) {
-                        throw \Illuminate\Validation\ValidationException::withMessages(['lead_plan_payment_amount' => translate('Payment amount cannot exceed the current commission amount due')]);
+                    // Payment ko service ke through record karo taaki admin ledger
+                    // (accounts + transactions) me bhi income entry bane.
+                    try {
+                        \Modules\ProviderManagement\Services\ZoneLeadPlan::collect(
+                            $provider->id,
+                            $provider->zone_id,
+                            $paymentAmount,
+                            $data['lead_plan_payment_note'] ?? null,
+                            auth()->id()
+                        );
+                    } catch (\DomainException $exception) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'lead_plan_payment_amount' => $exception->getMessage(),
+                        ]);
                     }
-                    DB::table('zone_provider_lead_plan_payments')->insert([
-                        'id' => (string) \Illuminate\Support\Str::uuid(),
-                        'provider_id' => $provider->id,
-                        'zone_id' => $provider->zone_id,
-                        'period_start' => $start->toDateString(),
-                        'period_end' => $end->toDateString(),
-                        'amount' => $paymentAmount,
-                        'collected_by' => auth()->id(),
-                        'note' => $data['lead_plan_payment_note'] ?? null,
-                        'created_at' => now(),
-                        'updated_at' => now(),
-                    ]);
                 }
             }
         });

@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Schema;
 use Modules\ProviderManagement\Entities\ServicemanCashCollection;
 use Modules\ProviderManagement\Lib\PendingCollectionService;
+use Modules\ProviderManagement\Services\ZoneLeadPlan;
 use Modules\UserManagement\Entities\Serviceman;
 use Modules\UserManagement\Entities\User;
 
@@ -64,11 +65,17 @@ class PendingCollectionController extends Controller
         // already de diya) se nikaalo taaki purani bookings bhi count hon.
         $adminDue = PendingCollectionService::providerAdminDue($provider->id);
 
+        // Zone lead subscription ka pending (fixed / commission) — provider ko
+        // dikhta hai ki admin ko kitna dena hai, kis mode me aur kis period ka.
+        $leadPlan = ZoneLeadPlan::forProvider($provider->id);
+
         return response()->json(response_formatter(DEFAULT_200, [
             'total_pending' => round($totalPending, 2),
             'total_due' => round($totalDue, 2),
             'total_collected' => round($totalCollected, 2),
             'provider_payable' => round((float) $adminDue['due'], 2),
+            'lead_subscription' => $leadPlan,
+            'lead_subscription_due' => round((float) ($leadPlan['amount_due'] ?? 0), 2),
             'total_servicemen' => $list['total'],
             'overdue_servicemen' => $overdueCount,
             'overdue_days_threshold' => PendingCollectionService::overdueDaysThreshold(),

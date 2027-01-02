@@ -814,10 +814,21 @@ class ServiceController extends Controller
      */
     public function show(Request $request, string $slug): JsonResponse
     {
+        // Service/sub-category discount bhi load karo, warna app ki service
+        // details screen (jo isi payload par discountCalculation karti hai) par
+        // discount ke baad ka total price show nahi hota.
         $service = $this->service->where('slug', $slug)
-            ->with(['category.children', 'variations', 'faqs' => function ($query) {
-                return $query->where('is_active', 1);
-            }])
+            ->with([
+                'category.children',
+                'category.category_discount',
+                'category.campaign_discount',
+                'variations',
+                'service_discount',
+                'campaign_discount',
+                'faqs' => function ($query) {
+                    return $query->where('is_active', 1);
+                },
+            ])
             ->ofStatus(1)
             ->visibleInCurrentZone()
             ->first();

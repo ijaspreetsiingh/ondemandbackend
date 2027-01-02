@@ -177,7 +177,11 @@ trait BookingTrait
             \Illuminate\Support\Facades\Config::set('zone_id', $bookingZoneId);
         }
 
-        // Lead requests can only be claimed by subscribed providers in this exact zone.
+        // Lead zone me booking tabhi place hoti hai jab us sub-category ka koi
+        // subscribed + active provider us zone me maujood ho — warna lead claim
+        // karne wala hi nahi hoga. Provider ka lead-subscription/billing plan
+        // yahan gate nahi karta (wo admin–provider ke beech ka billing matter
+        // hai, aur isi wajah se pehle booking fail ho rahi thi).
         if (\Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($bookingZoneId)) {
             foreach ($cartData->groupBy('sub_category_id') as $items) {
                 $selectedProviderId = $items->first()->provider_id;
@@ -187,13 +191,10 @@ trait BookingTrait
                     ->where('is_subscribed', 1)
                     ->when($selectedProviderId, fn ($q) => $q->where('provider_id', $selectedProviderId))
                     ->pluck('provider_id')->unique();
-                $providers = \Modules\ProviderManagement\Entities\Provider::query()
+                $available = \Modules\ProviderManagement\Entities\Provider::query()
                     ->whereIn('id', $providerIds)->where('zone_id', $bookingZoneId)
                     ->where('is_active', 1)->where('is_approved', 1)
-                    ->where('service_availability', 1)->get();
-                $available = $providers->contains(fn ($provider) =>
-                    \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $bookingZoneId)['status'] === 'active'
-                );
+                    ->where('service_availability', 1)->exists();
                 if (!$available) {
                     return ['flag' => 'failed', 'message' => translate('No subscribed provider is available for this service in your zone')];
                 }
@@ -557,7 +558,11 @@ trait BookingTrait
             \Illuminate\Support\Facades\Config::set('zone_id', $bookingZoneId);
         }
 
-        // Lead requests can only be claimed by subscribed providers in this exact zone.
+        // Lead zone me booking tabhi place hoti hai jab us sub-category ka koi
+        // subscribed + active provider us zone me maujood ho — warna lead claim
+        // karne wala hi nahi hoga. Provider ka lead-subscription/billing plan
+        // yahan gate nahi karta (wo admin–provider ke beech ka billing matter
+        // hai, aur isi wajah se pehle booking fail ho rahi thi).
         if (\Modules\ProviderManagement\Services\ZoneLeadPlan::enabledForZone($bookingZoneId)) {
             foreach ($cartData->groupBy('sub_category_id') as $items) {
                 $selectedProviderId = $items->first()->provider_id;
@@ -567,13 +572,10 @@ trait BookingTrait
                     ->where('is_subscribed', 1)
                     ->when($selectedProviderId, fn ($q) => $q->where('provider_id', $selectedProviderId))
                     ->pluck('provider_id')->unique();
-                $providers = \Modules\ProviderManagement\Entities\Provider::query()
+                $available = \Modules\ProviderManagement\Entities\Provider::query()
                     ->whereIn('id', $providerIds)->where('zone_id', $bookingZoneId)
                     ->where('is_active', 1)->where('is_approved', 1)
-                    ->where('service_availability', 1)->get();
-                $available = $providers->contains(fn ($provider) =>
-                    \Modules\ProviderManagement\Services\ZoneLeadPlan::status($provider->id, $bookingZoneId)['status'] === 'active'
-                );
+                    ->where('service_availability', 1)->exists();
                 if (!$available) {
                     return ['flag' => 'failed', 'message' => translate('No subscribed provider is available for this service in your zone')];
                 }
